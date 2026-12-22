@@ -84,13 +84,23 @@ router.get(
   "/",
   asyncHandler(async (req, res) => {
     const turfId = String(req.query.turfId || req.params.id || "");
-    if (!turfId) throw new HttpError(400, "turfId is required");
     const reviews = await col<ReviewDoc>("reviews");
     const { page, limit, skip } = pagination(req);
+    // No turfId: latest real reviews across all turfs (homepage testimonials).
+    const filter = turfId ? { turfId } : {};
     const [rows, total] = await Promise.all([
-      reviews.find({ turfId }).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
-      reviews.countDocuments({ turfId }),
+      reviews.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
+      reviews.countDocuments(filter),
     ]);
+    if (!turfId && rows.length) {
+      const turfs = await col<TurfDoc>("turfs");
+      const names = new Map((await turfs.find({}).project({ name: 1 }).toArray()).map((t) => [String(t._id), t.name]));
+      return res.json({
+        success: true,
+        data: rows.map((r) => ({ ...withId(r), turfName: names.get(r.turfId) || "" })),
+        total, page, totalPages: Math.max(1, Math.ceil(total / limit)),
+      });
+    }
     res.json({
       success: true, data: rows.map(withId), total, page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
