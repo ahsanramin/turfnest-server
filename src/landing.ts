@@ -35,10 +35,24 @@ export function landingHtml(): string {
 <html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>TurfNest API — Book. Play. Repeat.</title>
+<meta name="description" content="The TurfNest API — turf discovery, slot booking, verified Stripe sandbox payments and role dashboards."/>
+<link rel="icon" href="/favicon.ico" sizes="any"/><link rel="icon" type="image/png" sizes="512x512" href="/icon.png"/>
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-icon.png"/>
+<meta property="og:type" content="website"/><meta property="og:site_name" content="TurfNest"/>
+<meta property="og:title" content="TurfNest API — Book. Play. Repeat."/>
+<meta property="og:description" content="Turf discovery, slot booking, verified payments and role dashboards."/>
+<meta property="og:url" content="https://turfnest-server.vercel.app"/>
+<meta property="og:image" content="https://turfnest-server.vercel.app/turfnest-og.jpg"/>
+<meta property="og:image:width" content="1200"/><meta property="og:image:height" content="630"/>
+<meta property="og:image:alt" content="TurfNest logo — Book. Play. Repeat."/>
+<meta name="twitter:card" content="summary_large_image"/>
+<meta name="twitter:title" content="TurfNest API — Book. Play. Repeat."/>
+<meta name="twitter:description" content="Turf discovery, slot booking, verified payments and role dashboards."/>
+<meta name="twitter:image" content="https://turfnest-server.vercel.app/turfnest-og.jpg"/>
 <style>
   *{box-sizing:border-box} body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#06130d;color:#e7f5ec}
   .hero{padding:72px 24px 40px;text-align:center;background:radial-gradient(900px 420px at 50% -10%,rgba(16,185,129,.35),transparent 60%),linear-gradient(180deg,#07271a,#06130d)}
-  .badge{display:inline-block;padding:6px 14px;border:1px solid rgba(52,211,153,.5);border-radius:999px;color:#6ee7b7;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+  .logo{display:block;width:min(340px,82vw);height:auto;margin:0 auto 22px;background:#fff;border-radius:24px;padding:10px 14px;box-shadow:0 24px 70px rgba(0,0,0,.35)} .badge{display:inline-block;padding:6px 14px;border:1px solid rgba(52,211,153,.5);border-radius:999px;color:#6ee7b7;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
   h1{font-size:clamp(40px,7vw,72px);margin:18px 0 8px;line-height:1.02} h1 span{color:#34d399}
   .sub{color:#a7c9b4;max-width:640px;margin:0 auto;font-size:17px;line-height:1.6}
   .cta{margin-top:28px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
@@ -57,6 +71,7 @@ export function landingHtml(): string {
   @media(max-width:640px){td:nth-child(3){display:none}}
 </style></head><body>
 <section class="hero">
+  <img class="logo" src="/turfnest-logo.webp" alt="TurfNest — Book. Play. Repeat." width="1000" height="652"/>
   <span class="badge">TurfNest API · v1</span>
   <h1>Book. Play. <span>Repeat.</span></h1>
   <p class="sub">The TurfNest server — turf discovery, slot booking with a 15-minute hold,
@@ -79,6 +94,6 @@ export function landingHtml(): string {
   <table>
   </table>
 </main>
-<footer>TurfNest Server · Express + TypeScript + MongoDB · JWT auth · Stripe sandbox</footer>
+<footer><img src="/turfnest-logo.webp" alt="TurfNest" width="1000" height="652" style="display:block;width:150px;height:auto;margin:0 auto 14px;background:#fff;border-radius:16px;padding:6px 8px"/>TurfNest Server · Express + TypeScript + MongoDB · JWT auth · Stripe sandbox</footer>
 </body></html>`;
 }

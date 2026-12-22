@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { config } from "./config";
 import { dbStatus } from "./db";
 import { landingHtml } from "./landing";
+import { APPLE_ICON_PNG_BASE64, FAVICON_ICO_BASE64, ICON_PNG_BASE64, LOGO_WEBP_BASE64, OG_JPG_BASE64 } from "./logo-assets";
 import { errorHandler, notFound } from "./middleware/error";
 import adminRoutes from "./routes/admin";
 import authRoutes from "./routes/auth";
@@ -33,6 +34,18 @@ app.use(
 );
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+// Brand assets (logo, favicon, social preview) served from encoded text assets.
+const brandAssets: Array<[string, string, string]> = [
+  ["/turfnest-logo.webp", LOGO_WEBP_BASE64, "image/webp"],
+  ["/turfnest-og.jpg", OG_JPG_BASE64, "image/jpeg"],
+  ["/favicon.ico", FAVICON_ICO_BASE64, "image/x-icon"],
+  ["/icon.png", ICON_PNG_BASE64, "image/png"],
+  ["/apple-icon.png", APPLE_ICON_PNG_BASE64, "image/png"],
+];
+for (const [route, base64, type] of brandAssets) {
+  app.get(route, (_req, res) => res.type(type).set("Cache-Control", "public, max-age=604800, immutable").send(Buffer.from(base64, "base64")));
+}
 
 // Premium landing / docs (same page at both paths).
 app.get("/", (_req, res) => res.type("html").send(landingHtml()));
