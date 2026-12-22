@@ -1,0 +1,141 @@
+# 🏟️ TurfNest Server
+
+> **Book. Play. Repeat.** — the API behind TurfNest, a turf booking platform for Bangladesh.
+> Players discover and book turfs, owners manage grounds and bookings, admins keep the marketplace clean.
+
+**Stack:** Express · TypeScript (strict, zero JS app files) · MongoDB native driver · JWT · bcrypt · Zod · Stripe (sandbox) · Helmet · CORS allow-list
+
+🌐 Landing + API reference served at `/` and `/docs` · Health at `/health`
+
+---
+
+## 🚀 Quick start
+
+```bash
+npm install
+cp .env.example .env   # fill in MONGODB_URI + JWT_SECRET at minimum
+npm run dev            # tsx watch (development)
+npm run build          # tsc -> dist/
+npm start              # node dist/index.js
+```
+
+The server boots even without a database: the MongoDB connection is **lazy**
+(opened on the first data request, demo data seeded on first use), so
+`/health` always answers — `ok` when connected, `degraded` with the reason
+when not. This keeps serverless cold starts cheap and misconfiguration
+diagnosable instead of crash-looping.
+
+## 🔑 Demo accounts (auto-seeded when the DB is empty)
+
+| Role   | Email                  | Password    |
+| ------ | ---------------------- | ----------- |
+| Player | `player@turfnest.demo` | `Player@123` |
+| Owner  | `owner@turfnest.demo`  | `Owner@123`  |
+| Admin  | `admin@turfnest.demo`  | `Admin@123`  |
+
+Seeding also creates **12 approved turfs** across Dhaka areas plus **1 pending
+turf**, so search, booking and the admin approval queue work out of the box.
+An extra real admin can be seeded via `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD`.
+
+## 🔐 Authentication & token storage
+
+- **Email/password:** passwords hashed with bcrypt; register accepts only
+  `player | owner` — nobody can self-register as admin.
+- **Google OAuth:** the client sends Google's authorization `code` to
+  `POST /api/auth/google`; the exchange happens **server-side** with the
+  client secret (redirect URI `{CLIENT_URL}/auth/google/callback`), the
+  verified profile is upserted, and our own JWT is issued. New Google users
+  start as players.
+- **Token:** a JWT (`sub`, `email`, `role`, 7-day expiry) returned as
+  `{ token, user }`. The client stores it (e.g. `localStorage`) and sends
+  `Authorization: Bearer <token>`. Because a browser-stored token is
+  readable by page scripts, the token is deliberately **not** trusted for
+  authorization decisions: `verifyToken` re-reads the user from MongoDB on
+  every request, so role changes and **admin blocks take effect
+  immediately**, even for already-issued tokens. (If the client later moves
+  to httpOnly cookies, only the transport changes — the middleware stays.)
+
+## 🛡️ Permission matrix
+
+| Capability                                   | Public | Player | Owner | Admin |
+| -------------------------------------------- | :----: | :----: | :---: | :---: |
+| Browse / search approved turfs, availability |   ✅   |   ✅   |  ✅   |  ✅   |
+| Register / login / Google sign-in            |   ✅   |   —    |   —   |   —   |
+| Create booking, pay, review completed booking|        |   ✅   |       |       |
+| Cancel own booking                           |        |   ✅   |       |  ✅   |
+| Create turf (→ pending), edit/delete own     |        |        |  ✅   |  ✅   |
+| Approve/reject/complete bookings on own turf |        |        |  ✅   |  ✅   |
+| Approve/reject turfs, feature turfs          |        |        |       |  ✅   |
+| Manage users (role, block/unblock)           |        |        |       |  ✅   |
+| View all bookings / payments, global stats   |        |        |       |  ✅   |
+| Upload images (ImgBB)                        |        |        |  ✅   |  ✅   |
+| Own notifications, role-aware stats          |        |   ✅   |  ✅   |  ✅   |
+
+Middleware: `verifyToken` → `verifyPlayer` / `verifyOwner` / `verifyAdmin`
+(+ ownership checks inside handlers, e.g. an owner can only touch their own
+turfs/bookings; a player only their own bookings/payments).
+
+## 📚 API overview
+
+| Area | Endpoints |
+| ---- | --------- |
+| Health | `GET /health` |
+| Turfs | `GET /api/turfs?search&sport&area&minPrice&maxPrice&indoorOutdoor&surface&sort&page&limit` → `{ data, total, page, totalPages }` · `GET /api/turfs/:id` · `GET /api/turfs/:id/availability?date=` · `GET /api/turfs/:id/reviews` · `POST /api/turfs` (owner, pending) · `GET /api/turfs/mine` · `PATCH/DELETE /api/turfs/:id` |
+| Auth | `POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/google {code}` · `GET/PATCH /api/auth/me` |
+| Bookings | `POST /api/bookings` · `GET /api/bookings/mine` · `GET /api/bookings/owner` · `GET /api/bookings` (admin) · `PATCH /api/bookings/:id/status` · `DELETE /api/bookings/:id` |
+| Payments | `POST /api/payments/checkout {bookingId}` · `POST /api/payments/verify {sessionId}` · `GET /api/payments/mine` · `GET /api/payments/owner` · `GET /api/payments` (admin) |
+| Reviews | `POST /api/reviews` (completed booking, once) · `GET /api/reviews?turfId=` |
+| Notifications | `GET /api/notifications` · `PATCH /api/notifications/:id/read` · `PATCH /api/notifications/read-all` |
+| Admin | `GET /api/admin/users` · `PATCH /api/admin/users/:id {role,isBlocked}` · `GET /api/admin/turfs?status=` · `GET /api/admin/stats` |
+| Stats | `GET /api/stats/public` · `GET /api/stats/me` (role-aware, 7-day chart series) |
+| Upload | `POST /api/upload` (multipart `image`, owner/admin → ImgBB) |
+
+Collections: `users`, `turfs`, `bookings`, `payments`, `reviews`, `notifications`.
+
+## 🧠 Design decisions
+
+1. **No double-booking, with a payment hold.** A new booking is `pending` +
+   `unpaid` and holds its slot for **15 minutes**. Overlap is checked against
+   approved bookings, paid pending bookings, and unpaid pending bookings
+   whose hold is still live — so a player can pay without losing the slot,
+   and an abandoned checkout releases it automatically. No cron job needed:
+   expiry is evaluated in the overlap query itself.
+2. **Server-computed money.** Booking `amount = pricePerHour × durationHours`
+   is calculated on the server; any client-sent amount is ignored.
+3. **Stripe sandbox without webhooks.** `POST /payments/checkout` creates a
+   Checkout Session (metadata carries `bookingId`); Stripe redirects to
+   `CLIENT_URL/payment/success?session_id=…`; the client then calls
+   `POST /payments/verify`, which **retrieves the session from Stripe**,
+   checks `payment_status`, metadata ownership and the exact amount, and
+   only then marks the booking paid. A forged success URL pays nothing.
+   Verification is **idempotent** — a unique index on
+   `payments.transactionId` (the session id) guarantees one payment record
+   per session, even under concurrent verify calls. Booking amounts are BDT;
+   the sandbox session charges USD cents equal to the BDT amount
+   (৳1500 → $15.00) to avoid currency-support surprises, with the BDT figure
+   kept as the source of truth and verified server-side.
+4. **Approval-gated marketplace.** Owner-created turfs start as `pending`
+   and are invisible publicly until an admin approves them; only admins can
+   change turf status or feature a turf.
+5. **Reviews you can trust.** Only a **completed** booking can be reviewed,
+   exactly once (unique index on `reviews.bookingId`); the turf's rating is
+   recomputed from all reviews after each insert.
+6. **Graceful degradation.** Missing `STRIPE_SECRET_KEY` / `IMGBB_API_KEY` /
+   Google credentials return clear `503`s instead of crashing; missing
+   `MONGODB_URI` still serves the landing page and a degraded `/health`.
+7. **Validation everywhere.** Zod schemas on every write endpoint, Helmet
+   headers, and a CORS allow-list from `CLIENT_URL` (comma-separated; the
+   first origin is used for OAuth/Stripe return URLs).
+
+## ⚙️ Environment variables
+
+See [`.env.example`](.env.example): `PORT`, `NODE_ENV`, `CLIENT_URL`,
+`JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MONGODB_URI`,
+`STRIPE_SECRET_KEY`, `IMGBB_API_KEY`, `ADMIN_NAME`, `ADMIN_EMAIL`,
+`ADMIN_PASSWORD`, optional `SMTP_HOST/PORT/USER/PASS/FROM`.
+
+## ☁️ Deployment
+
+`vercel.json` deploys `src/index.ts` as a serverless function (the app is
+exported; `listen()` only runs outside Vercel). Set the env vars in the
+hosting dashboard — never commit real secrets.
