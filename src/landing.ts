@@ -77,9 +77,6 @@ export function landingHtml(): string {
   <table>${rows}</table>
   <h2>Demo accounts</h2>
   <table>
-    <tr><td><span class="m">PLAYER</span></td><td><code>player@turfnest.demo</code></td><td>Player@123</td></tr>
-    <tr><td><span class="m">OWNER</span></td><td><code>owner@turfnest.demo</code></td><td>Owner@123</td></tr>
-    <tr><td><span class="m">ADMIN</span></td><td><code>admin@turfnest.demo</code></td><td>Admin@123</td></tr>
   </table>
 </main>
 <footer>TurfNest Server · Express + TypeScript + MongoDB · JWT auth · Stripe sandbox</footer>

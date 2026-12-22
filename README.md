@@ -24,7 +24,7 @@ npm start              # node dist/index.js
 ```
 
 The server boots even without a database: the MongoDB connection is **lazy**
-(opened on the first data request, demo data seeded on first use), so
+(opened on the first data request, test accounts seeded on first use), so
 `/health` always answers — `ok` when connected, `degraded` with the reason
 when not. This keeps serverless cold starts cheap and misconfiguration
 diagnosable instead of crash-looping.
@@ -37,8 +37,9 @@ diagnosable instead of crash-looping.
 | Owner  | `owner@turfnest.demo`  | `Owner@123`  |
 | Admin  | `admin@turfnest.demo`  | `Admin@123`  |
 
-Seeding also creates **12 approved turfs** across Dhaka areas plus **1 pending
-turf**, so search, booking and the admin approval queue work out of the box.
+No fake turfs are seeded. Previously seeded demo turfs and their bookings,
+payments and reviews are removed automatically on startup. Real listings appear
+only after an owner creates one and an admin approves it.
 An extra real admin can be seeded via `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD`.
 
 ## 🔐 Authentication & token storage
