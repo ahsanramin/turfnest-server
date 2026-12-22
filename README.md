@@ -5,7 +5,11 @@
 
 **Stack:** Express · TypeScript (strict, zero JS app files) · MongoDB native driver · JWT · bcrypt · Zod · Stripe (sandbox) · Helmet · CORS allow-list
 
-🌐 Landing + API reference served at `/` and `/docs` · Health at `/health`
+🌐 **Live server:** https://turfnest-server.vercel.app ·
+**Live client:** https://turfnest-client.vercel.app ·
+**Client repo:** https://github.com/ahsanramin/turfnest-client
+
+Landing + API reference served at `/` and `/docs` · Health at `/health`
 
 ---
 
