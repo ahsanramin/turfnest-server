@@ -109,7 +109,11 @@ Collections: `users`, `turfs`, `bookings`, `payments`, `reviews`, `notifications
    approved bookings, paid pending bookings, and unpaid pending bookings
    whose hold is still live — so a player can pay without losing the slot,
    and an abandoned checkout releases it automatically. No cron job needed:
-   expiry is evaluated in the overlap query itself.
+   expiry is evaluated in the overlap query itself. Booking rules are also
+   enforced server-side: **1–3 hours** per booking, at most **30 days**
+   ahead, no past slots, and **no cancellation within 24 hours** of the slot
+   (admin excepted). Once a booking is **paid or approved** the server issues
+   a human reference like `TRF-8K2QX4`, shown in every dashboard.
 2. **Server-computed money.** Booking `amount = pricePerHour × durationHours`
    is calculated on the server; any client-sent amount is ignored.
 3. **Stripe sandbox without webhooks.** `POST /payments/checkout` creates a

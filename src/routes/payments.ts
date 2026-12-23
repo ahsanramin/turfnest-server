@@ -6,6 +6,7 @@ import { col, notify } from "../db";
 import { verifyAdmin, verifyOwner, verifyPlayer, verifyToken } from "../middleware/auth";
 import type { BookingDoc, PaymentDoc, TurfDoc } from "../types";
 import { asyncHandler, HttpError, pagination, parseObjectId, withId } from "../utils";
+import { ensureBookingReference } from "./bookings";
 
 const router = Router();
 
@@ -153,6 +154,7 @@ router.post(
       { $set: { paymentStatus: "paid", updatedAt: new Date() } },
       { returnDocument: "after" },
     );
+    if (updated) await ensureBookingReference(updated);
     await notify(booking.ownerId, "Payment received",
       `৳${booking.amount} paid for booking on ${booking.bookingDate} at ${booking.startTime}.`,
       "payment", "/dashboard/owner/bookings");

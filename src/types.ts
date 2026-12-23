@@ -67,6 +67,7 @@ export interface BookingDoc {
   teamName?: string;
   status: BookingStatus;
   paymentStatus: PaymentStatus;
+  reference?: string; // TRF-XXXXXX, issued when paid or approved
   holdExpiresAt: Date; // unpaid pending bookings hold the slot for 15 minutes
   createdAt: Date;
   updatedAt: Date;

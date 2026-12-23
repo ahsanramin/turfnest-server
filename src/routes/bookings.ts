@@ -11,10 +11,50 @@ import { activeBookingFilter } from "./turfs";
 
 const router = Router();
 const HOLD_MINUTES = 15;
+export const MAX_ADVANCE_DAYS = 30;
+export const CANCEL_CUTOFF_HOURS = 24;
+
+/** Human booking reference, e.g. TRF-8K2QX4 (no ambiguous 0/O/1/I). */
+function makeReference() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let code = "";
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return `TRF-${code}`;
+}
+
+/** Issue (once) and persist the reference for a paid/approved booking. */
+export async function ensureBookingReference(booking: BookingDoc): Promise<string | undefined> {
+  if (booking.reference) return booking.reference;
+  const eligible = booking.paymentStatus === "paid" || ["approved", "completed"].includes(booking.status);
+  if (!eligible || !booking._id) return undefined;
+  const bookings = await col<BookingDoc>("bookings");
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const reference = makeReference();
+    if (await bookings.findOne({ reference })) continue;
+    const updated = await bookings.findOneAndUpdate(
+      { _id: booking._id, reference: { $exists: false } },
+      { $set: { reference, updatedAt: new Date() } },
+      { returnDocument: "after" },
+    );
+    if (updated?.reference) { booking.reference = updated.reference; return updated.reference; }
+    const fresh = await bookings.findOne({ _id: booking._id });
+    if (fresh?.reference) { booking.reference = fresh.reference; return fresh.reference; }
+  }
+  return undefined;
+}
+
+/** Slot start as an instant; booking times are Asia/Dhaka wall-clock. */
+export function slotStart(bookingDate: string, startTime: string) {
+  return new Date(`${bookingDate}T${startTime}:00+06:00`);
+}
+function dhakaToday() {
+  return new Date(Date.now() + 6 * 60 * 60_000).toISOString().slice(0, 10);
+}
 
 /** Attach turf + player display fields so dashboards don't need extra calls. */
 async function enrich(bookings: BookingDoc[]) {
   if (!bookings.length) return [];
+  for (const b of bookings) await ensureBookingReference(b);
   const turfs = await col<TurfDoc>("turfs");
   const users = await col<UserDoc>("users");
   const turfIds = [...new Set(bookings.map((b) => b.turfId))];
@@ -44,7 +84,7 @@ const createSchema = z.object({
   turfId: z.string().min(1),
   bookingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "bookingDate must be YYYY-MM-DD"),
   startTime: z.string().regex(/^\d{2}:\d{2}$/, "startTime must be HH:mm"),
-  durationHours: z.coerce.number().min(1).max(12),
+  durationHours: z.coerce.number().int().min(1, "Duration must be 1-3 hours").max(3, "Duration must be 1-3 hours"),
   phone: z.string().trim().min(6, "Phone is required"),
   teamName: z.string().trim().optional(),
 });
@@ -63,8 +103,17 @@ router.post(
   verifyPlayer,
   asyncHandler(async (req, res) => {
     const body = createSchema.parse(req.body);
-    if (body.bookingDate < new Date().toISOString().slice(0, 10)) {
+    const today = dhakaToday();
+    if (body.bookingDate < today) {
       throw new HttpError(400, "bookingDate cannot be in the past");
+    }
+    const maxDate = new Date(Date.parse(`${today}T00:00:00Z`) + MAX_ADVANCE_DAYS * 86_400_000)
+      .toISOString().slice(0, 10);
+    if (body.bookingDate > maxDate) {
+      throw new HttpError(400, `Bookings open at most ${MAX_ADVANCE_DAYS} days ahead (up to ${maxDate})`);
+    }
+    if (slotStart(body.bookingDate, body.startTime).getTime() <= Date.now()) {
+      throw new HttpError(400, "That slot has already started. Pick a later time.");
     }
     const turfs = await col<TurfDoc>("turfs");
     const turf = await turfs.findOne({ _id: parseObjectId(body.turfId) });
@@ -187,12 +236,19 @@ router.patch(
     if (!TRANSITIONS[booking.status].includes(status)) {
       throw new HttpError(400, `Cannot move a ${booking.status} booking to ${status}`);
     }
+    if (status === "cancelled" && !isAdmin) {
+      const hoursLeft = (slotStart(booking.bookingDate, booking.startTime).getTime() - Date.now()) / 3_600_000;
+      if (hoursLeft < CANCEL_CUTOFF_HOURS) {
+        throw new HttpError(400, `Bookings cannot be cancelled within ${CANCEL_CUTOFF_HOURS} hours of the slot. Contact the turf owner or admin.`);
+      }
+    }
 
     const updated = await bookings.findOneAndUpdate(
       { _id: booking._id },
       { $set: { status, updatedAt: new Date() } },
       { returnDocument: "after" },
     );
+    if (updated && status === "approved") await ensureBookingReference(updated);
     const [enriched] = await enrich([updated!]);
 
     // Notify the other party.
