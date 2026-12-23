@@ -11,6 +11,18 @@ import {
 
 const router = Router();
 
+/** Real booking count per turf (cancelled/rejected excluded). */
+async function withBookingCounts<T extends TurfDoc>(rows: T[]) {
+  if (!rows.length) return rows.map((t) => ({ ...publicTurf(t), bookingCount: 0 }));
+  const bookings = await col<BookingDoc>("bookings");
+  const agg = await bookings.aggregate<{ _id: string; count: number }>([
+    { $match: { turfId: { $in: rows.map((t) => String(t._id)) }, status: { $nin: ["cancelled", "rejected"] } } },
+    { $group: { _id: "$turfId", count: { $sum: 1 } } },
+  ]).toArray();
+  const map = new Map(agg.map((a) => [a._id, a.count]));
+  return rows.map((t) => ({ ...publicTurf(t), bookingCount: map.get(String(t._id)) ?? 0 }));
+}
+
 /** Booking statuses that occupy a slot (pending only while its hold is live). */
 export function activeBookingFilter(now = new Date()): Filter<BookingDoc> {
   return {
@@ -64,7 +76,7 @@ router.get(
     ]);
     res.json({
       success: true,
-      data: data.map(publicTurf),
+      data: await withBookingCounts(data),
       total,
       page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
@@ -83,7 +95,7 @@ router.get(
       .find({ ownerId: req.user!.id })
       .sort({ createdAt: -1 })
       .toArray();
-    res.json({ success: true, data: data.map(publicTurf), total: data.length });
+    res.json({ success: true, data: await withBookingCounts(data), total: data.length });
   }),
 );
 
@@ -98,7 +110,7 @@ router.get(
       // Non-approved turfs are not public. (Owner/admin preview goes via /mine or admin lists.)
       throw new HttpError(404, "Turf not found");
     }
-    res.json({ success: true, data: publicTurf(turf) });
+    res.json({ success: true, data: (await withBookingCounts([turf]))[0] });
   }),
 );
 
@@ -130,6 +142,14 @@ router.get(
     // Hourly grid between opening and closing for easy client rendering.
     const open = timeToMinutes(turf.openingTime || "06:00");
     const close = timeToMinutes(turf.closingTime || "23:00");
+    // Past slots are unavailable too (Asia/Dhaka wall clock), matching the client.
+    const dhaka = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    }).formatToParts(new Date());
+    const part = (type: string) => dhaka.find((x) => x.type === type)?.value || "00";
+    const todayDhaka = `${part("year")}-${part("month")}-${part("day")}`;
+    const nowMinutes = Number(part("hour")) * 60 + Number(part("minute"));
     const slots = [];
     for (let t = open; t + 60 <= close; t += 60) {
       const start = minutesToTime(t);
@@ -137,7 +157,12 @@ router.get(
       const taken = bookedSlots.some(
         (b) => timeToMinutes(b.startTime) < t + 60 && timeToMinutes(b.endTime) > t,
       );
-      slots.push({ startTime: start, endTime: end, available: !taken });
+      const past = date < todayDhaka || (date === todayDhaka && t <= nowMinutes);
+      slots.push({
+        startTime: start, endTime: end,
+        available: !taken && !past,
+        ...(past ? { reason: "past" } : taken ? { reason: "booked" } : {}),
+      });
     }
 
     res.json({
