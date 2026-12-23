@@ -158,8 +158,9 @@ Base URL: `https://turfnest-server.vercel.app` · Auth: `Authorization: Bearer <
 | --- | --- | --- |
 | Player | `player01@turfnest.demo` | `Player@123` |
 | Owner | `owner01@turfnest.demo` | `Owner@123` |
+| Admin | `admin@turfnest.demo` | `Admin@123` |
 
-> There is **no demo admin** — the real admin is seeded from `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD` env names only. Nobody can self-register as admin.
+> Demo admin is seeded for dashboard checking. A real admin can also be seeded from `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD` env names only. Nobody can self-register as admin.
 
 ## 🧰 Tech stack
 
@@ -229,7 +230,7 @@ src/
 ├── index.ts        # Entry (local + serverless)
 ├── config.ts       # Env config
 ├── db.ts           # Lazy MongoDB connection
-├── seed.ts         # Demo player/owner + real admin seed
+├── seed.ts         # Demo player/owner/admin + real admin seed
 ├── middleware/     # verifyToken, role guards, error handling
 └── routes/         # auth, turfs, bookings, payments, reviews,
                     # notifications, admin, stats, upload

@@ -10,6 +10,7 @@ import type { UserDoc } from "./types";
 export const DEMO_USERS = [
   { name: "Demo Player", email: "player@turfnest.demo", password: "Player@123", role: "player" as const, phone: "01700000001" },
   { name: "Demo Owner", email: "owner@turfnest.demo", password: "Owner@123", role: "owner" as const, phone: "01700000002" },
+  { name: "Demo Admin", email: "admin@turfnest.demo", password: "Admin@123", role: "admin" as const, phone: "01700000003" },
 ];
 
 export async function seedIfEmpty(db: Db): Promise<void> {
@@ -32,7 +33,7 @@ export async function seedIfEmpty(db: Db): Promise<void> {
         updatedAt: now,
       });
     }
-    // Real admin from env (no demo admin is seeded).
+    // Optional real admin from env, in addition to the demo admin.
     if (config.adminEmail && config.adminPassword &&
         !DEMO_USERS.some((u) => u.email === config.adminEmail)) {
       docs.push({
@@ -50,13 +51,28 @@ export async function seedIfEmpty(db: Db): Promise<void> {
     console.log("[seed] demo users created");
   }
 
-  // Remove the legacy demo admin once a real admin exists, so only the
-  // real admin account remains. Its notifications go with it.
-  const demoAdmin = await users.findOne({ email: "admin@turfnest.demo", role: "admin" });
-  if (demoAdmin && (await users.countDocuments({ role: "admin", _id: { $ne: demoAdmin._id } })) > 0) {
-    await db.collection("notifications").deleteMany({ userId: String(demoAdmin._id) });
-    await users.deleteOne({ _id: demoAdmin._id });
-    console.log("[seed] removed demo admin");
+  // Ensure the demo admin exists even on an existing database (it was
+  // removed once, then requested back for dashboard checking).
+  const demoAdmin = DEMO_USERS.find((u) => u.role === "admin")!;
+  const existingDemoAdmin = await users.findOne({ email: demoAdmin.email });
+  if (!existingDemoAdmin) {
+    await users.insertOne({
+      name: demoAdmin.name,
+      email: demoAdmin.email,
+      password: await bcrypt.hash(demoAdmin.password, 10),
+      role: "admin",
+      phone: demoAdmin.phone,
+      provider: "credentials",
+      isBlocked: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    console.log("[seed] demo admin created");
+  } else if (existingDemoAdmin.role !== "admin" || existingDemoAdmin.isBlocked) {
+    await users.updateOne(
+      { _id: existingDemoAdmin._id },
+      { $set: { role: "admin", isBlocked: false, updatedAt: now } },
+    );
   }
 
   // Remove previously seeded fake turfs and records created only for them.
