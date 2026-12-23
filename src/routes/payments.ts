@@ -38,9 +38,10 @@ function stripeClient(): Stripe {
  * /payment/[bookingId] page (card data only inside Stripe's iframe) ->
  * client calls POST /verify-intent, and only then (after server-side
  * retrieval from Stripe) is the booking marked paid.
- * Fallback flow: POST /checkout (hosted) + POST /verify, used only when
- * the client has no publishable key configured. A forged success URL
- * alone can never mark a booking paid. No webhook in either flow.
+ * Hosted Checkout creation is DISABLED: POST /checkout returns 410 so no
+ * player is ever redirected to checkout.stripe.com. POST /verify remains
+ * only to settle sessions created before this change. A forged success
+ * URL alone can never mark a booking paid. No webhook.
  */
 
 async function getPayableBooking(bookingId: string, playerId: string) {
@@ -172,53 +173,18 @@ router.post(
   }),
 );
 
-// POST /api/payments/checkout { bookingId } — player
+// POST /api/payments/checkout — DISABLED. TurfNest payments happen only on
+// our own /payment/[bookingId] page (embedded Elements). Returning 410 here
+// guarantees no client build can ever redirect a player to hosted checkout.
 router.post(
   "/checkout",
   verifyToken,
   verifyPlayer,
-  asyncHandler(async (req, res) => {
-    const { bookingId } = z.object({ bookingId: z.string().min(1) }).parse(req.body);
-    const stripe = stripeClient();
-    const bookings = await col<BookingDoc>("bookings");
-    const booking = await bookings.findOne({ _id: parseObjectId(bookingId) });
-    if (!booking) throw new HttpError(404, "Booking not found");
-    if (booking.playerId !== req.user!.id) throw new HttpError(403, "Not your booking");
-    if (["cancelled", "rejected"].includes(booking.status)) {
-      throw new HttpError(400, `A ${booking.status} booking cannot be paid`);
-    }
-    if (booking.paymentStatus === "paid") throw new HttpError(409, "Booking is already paid");
-
-    const turfs = await col<TurfDoc>("turfs");
-    const turf = await turfs.findOne({ _id: parseObjectId(booking.turfId) });
-
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      payment_method_types: ["card"],
-      customer_email: req.user!.email,
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: "usd",
-            unit_amount: booking.amount, // BDT amount as USD cents (sandbox)
-            product_data: {
-              name: `${turf?.name || "Turf"} — ${booking.bookingDate} ${booking.startTime}`,
-              description: `${booking.durationHours} hour(s) turf booking (৳${booking.amount})`,
-            },
-          },
-        },
-      ],
-      metadata: {
-        bookingId: String(booking._id),
-        playerId: req.user!.id,
-        amountBdt: String(booking.amount),
-      },
-      success_url: `${config.clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${config.clientUrl}/dashboard/player/bookings`,
+  asyncHandler(async (_req, res) => {
+    res.status(410).json({
+      success: false,
+      message: "Hosted checkout is disabled. Pay on the TurfNest payment page.",
     });
-
-    res.json({ success: true, url: session.url, sessionId: session.id });
   }),
 );
 

@@ -17,7 +17,7 @@ const ENDPOINTS: Array<[string, string, string]> = [
   ["PATCH", "/api/bookings/:id/status", "Approve / reject / complete / cancel (role rules)"],
   ["POST", "/api/payments/payment-intent", "Stripe PaymentIntent for embedded Elements card form (sandbox)"],
   ["POST", "/api/payments/verify-intent", "Server-side PaymentIntent verification (idempotent)"],
-  ["POST", "/api/payments/checkout", "Stripe hosted Checkout fallback (sandbox)"],
+  ["POST", "/api/payments/checkout", "Hosted checkout disabled — returns 410; pay on TurfNest payment page"],
   ["POST", "/api/payments/verify", "Server-side payment verification (idempotent)"],
   ["GET", "/api/payments/mine · /owner · /", "Player / owner / admin payments"],
   ["POST", "/api/reviews", "Review a completed booking (once)"],
