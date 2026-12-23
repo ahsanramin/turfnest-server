@@ -25,26 +25,55 @@ export const ownerNetOf = (amount: number) => amount - commissionOf(amount);
 /** Legacy per-owner fees (turfId="") are credited to that owner's first
  *  turf (oldest), so owners are never double-charged for that turf. */
 export async function legacyCreditedTurfIds(): Promise<Map<string, PaymentDoc>> {
+  // Batched: exactly 2 queries total (was 1 + one per legacy payment, which
+  // made every fee-aware list take seconds — Atlas round-trips add up).
   const [payments, turfs] = await Promise.all([col<PaymentDoc>("payments"), col<TurfDoc>("turfs")]);
-  const legacy = await payments.find({ purpose: "owner_fee", status: "paid" }).toArray();
+  const [legacy, all] = await Promise.all([
+    payments.find({ purpose: "owner_fee", status: "paid", $or: [{ turfId: "" }, { turfId: { $exists: false } }] }).toArray(),
+    turfs.find({}).sort({ createdAt: 1 }).project({ _id: 1, ownerId: 1 }).toArray(),
+  ]);
   const credited = new Map<string, PaymentDoc>();
   const leftover: PaymentDoc[] = [];
+  const firstByOwner = new Map<string, string>();
+  for (const t of all) if (!firstByOwner.has(t.ownerId)) firstByOwner.set(t.ownerId, String(t._id));
   for (const pay of legacy) {
-    if (pay.turfId) continue;
-    const first = await turfs.find({ ownerId: pay.ownerId }).sort({ createdAt: 1 }).limit(1).toArray();
-    if (first[0] && !credited.has(String(first[0]._id))) credited.set(String(first[0]._id), pay);
+    const firstId = firstByOwner.get(pay.ownerId);
+    if (firstId && !credited.has(firstId)) credited.set(firstId, pay);
     else leftover.push(pay); // e.g. an owner with no turf yet
   }
   // Leftover legacy fees credit the oldest still-uncredited turfs, so the
   // total stays exactly ৳100,000 × number of turfs (never double-charged).
-  if (leftover.length) {
-    const all = await turfs.find({}).sort({ createdAt: 1 }).toArray();
-    for (const pay of leftover) {
-      const next = all.find((x) => !credited.has(String(x._id)));
-      if (next) credited.set(String(next._id), pay);
-    }
+  for (const pay of leftover) {
+    const next = all.find((x) => !credited.has(String(x._id)));
+    if (next) credited.set(String(next._id), pay);
   }
   return credited;
+}
+
+export interface TurfFeeState {
+  amount: number; turfId: string; paid: boolean;
+  status: "paid" | "pending"; paidAt?: Date; transactionId?: string;
+}
+
+/** Fee state for many turfs in 3 queries total (no per-turf N+1). */
+export async function turfPlatformFees(turfIds: string[]): Promise<Map<string, TurfFeeState>> {
+  const payments = await col<PaymentDoc>("payments");
+  const [direct, credited] = await Promise.all([
+    payments.find({
+      purpose: { $in: [...FEE_PURPOSES] }, status: "paid", turfId: { $in: turfIds },
+    }).toArray(),
+    legacyCreditedTurfIds(),
+  ]);
+  const byTurf = new Map<string, PaymentDoc>();
+  for (const p of direct) if (p.turfId && !byTurf.has(p.turfId)) byTurf.set(p.turfId, p);
+  return new Map(turfIds.map((turfId) => {
+    const paid = byTurf.get(turfId) || credited.get(turfId);
+    return [turfId, {
+      amount: TURF_PUBLISH_FEE_BDT, turfId, paid: !!paid,
+      status: paid ? ("paid" as const) : ("pending" as const),
+      paidAt: paid?.createdAt, transactionId: paid?.transactionId,
+    }];
+  }));
 }
 
 /** One turf's publish-fee state, from a real verified payment for that turf. */
@@ -540,14 +569,17 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
     payments.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
     payments.countDocuments(filter),
   ]);
-  const paidAgg = await payments.aggregate<{ total: number; count: number }>([
-    { $match: { ...filter, status: "paid", purpose: { $nin: [...FEE_PURPOSES] } } },
-    { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
-  ]).toArray();
+  const [paidAgg, feeTotals, data] = await Promise.all([
+    payments.aggregate<{ total: number; count: number }>([
+      { $match: { ...filter, status: "paid", purpose: { $nin: [...FEE_PURPOSES] } } },
+      { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]).toArray(),
+    ownerFeeTotals(),
+    enrichPayments(rows),
+  ]);
   const paidTotal = paidAgg[0]?.total ?? 0;
-  const feeTotals = await ownerFeeTotals();
   return {
-    data: await enrichPayments(rows), total, page,
+    data, total, page,
     totalPages: Math.max(1, Math.ceil(total / limit)),
     summary: {
       paidTotal, paidCount: paidAgg[0]?.count ?? 0,

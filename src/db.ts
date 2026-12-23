@@ -46,6 +46,19 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection("reviews").createIndex({ turfId: 1, createdAt: -1 }),
     db.collection("reviews").createIndex({ bookingId: 1 }, { unique: true }),
     db.collection("notifications").createIndex({ userId: 1, createdAt: -1 }),
+    // Dashboard list sorts/filters (admin pages were collection-scanning).
+    db.collection("users").createIndex({ createdAt: -1 }),
+    db.collection("users").createIndex({ role: 1, createdAt: -1 }),
+    db.collection("turfs").createIndex({ status: 1, createdAt: -1 }),
+    db.collection("turfs").createIndex({ ownerId: 1, createdAt: 1 }),
+    db.collection("bookings").createIndex({ createdAt: -1 }),
+    db.collection("bookings").createIndex({ status: 1, createdAt: -1 }),
+    db.collection("payments").createIndex({ createdAt: -1 }),
+    db.collection("payments").createIndex({ purpose: 1, status: 1, turfId: 1 }),
+    db.collection("payments").createIndex({ playerId: 1, createdAt: -1 }),
+    db.collection("payments").createIndex({ ownerId: 1, createdAt: -1 }),
+    db.collection("notifications").createIndex({ userId: 1, dedupeKey: 1 }),
+    db.collection("reviews").createIndex({ createdAt: -1 }),
   ]);
 }
 

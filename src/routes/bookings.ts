@@ -55,7 +55,7 @@ function dhakaToday() {
 /** Attach turf + player display fields so dashboards don't need extra calls. */
 async function enrich(bookings: BookingDoc[]) {
   if (!bookings.length) return [];
-  for (const b of bookings) await ensureBookingReference(b);
+  await Promise.all(bookings.map((b) => ensureBookingReference(b)));
   const turfs = await col<TurfDoc>("turfs");
   const users = await col<UserDoc>("users");
   const turfIds = [...new Set(bookings.map((b) => b.turfId))];

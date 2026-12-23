@@ -4,7 +4,7 @@ import { z } from "zod";
 import { col, notify, notifyAdmins } from "../db";
 import { verifyOwner, verifyToken } from "../middleware/auth";
 import type { BookingDoc, TurfDoc } from "../types";
-import { assertTurfFeePaid, ownerPlatformFee, paidTurfIds, turfPlatformFee } from "./payments";
+import { assertTurfFeePaid, ownerPlatformFee, paidTurfIds, turfPlatformFee, turfPlatformFees } from "./payments";
 import {
   asyncHandler, escapeRegex, HttpError, minutesToTime, pagination,
   parseObjectId, publicTurf, slugify, timeToMinutes,
@@ -110,10 +110,13 @@ router.get(
       .find({ ownerId: req.user!.id })
       .sort({ createdAt: -1 })
       .toArray();
-    const withFees = await Promise.all((await withBookingCounts(data)).map(async (t) => ({
-      ...t, turfFee: await turfPlatformFee(String(t._id ?? t.id)) })));
-    res.json({ success: true, data: withFees, total: data.length,
-      platformFee: await ownerPlatformFee(req.user!.id) });
+    const [counted, fees, platformFee] = await Promise.all([
+      withBookingCounts(data),
+      turfPlatformFees(data.map((t) => String(t._id))),
+      ownerPlatformFee(req.user!.id),
+    ]);
+    const withFees = counted.map((t) => ({ ...t, turfFee: fees.get(String(t._id ?? t.id)) }));
+    res.json({ success: true, data: withFees, total: data.length, platformFee });
   }),
 );
 

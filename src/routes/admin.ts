@@ -8,7 +8,7 @@ import {
   asyncHandler, escapeRegex, HttpError, lastDays, pagination,
   parseObjectId, publicTurf, publicUser,
 } from "../utils";
-import { assertTurfFeePaid, ownerFeeTotals, turfPlatformFee } from "./payments";
+import { assertTurfFeePaid, ownerFeeTotals, turfPlatformFees } from "./payments";
 
 const router = Router();
 router.use(verifyToken, verifyAdmin);
@@ -130,11 +130,12 @@ router.get(
       turfs.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       turfs.countDocuments(filter),
     ]);
-    const data = await Promise.all(rows.map(async (t) => ({
+    const fees = await turfPlatformFees(rows.map((t) => String(t._id)));
+    const data = rows.map((t) => ({
       ...publicTurf(t),
-      turfFee: await turfPlatformFee(String(t._id)),
-      ownerFee: await turfPlatformFee(String(t._id)), // legacy alias
-    })));
+      turfFee: fees.get(String(t._id)),
+      ownerFee: fees.get(String(t._id)), // legacy alias
+    }));
     res.json({
       success: true, data, total, page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
@@ -230,12 +231,13 @@ export async function globalStats() {
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]).toArray(),
   ]);
-  const byStatus = await bookings
-    .aggregate<{ _id: string; count: number }>([
+  const [byStatus, feeTotals, chart] = await Promise.all([
+    bookings.aggregate<{ _id: string; count: number }>([
       { $group: { _id: "$status", count: { $sum: 1 } } },
-    ])
-    .toArray();
-  const feeTotals = await ownerFeeTotals();
+    ]).toArray(),
+    ownerFeeTotals(),
+    chartSeries({}),
+  ]);
   return {
     totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs, unpublishedTurfs,
     totalBookings,
@@ -254,7 +256,7 @@ export async function globalStats() {
     ownerFeeStatus: feeTotals.ownerFeesDue === 0 ? "paid" : "pending",
     totalAdminIncome: Math.round((revenueAgg[0]?.total ?? 0) * 0.10) + feeTotals.ownerFeesCollected,
     bookingsByStatus: Object.fromEntries(byStatus.map((s) => [s._id, s.count])),
-    chart: await chartSeries({}),
+    chart,
   };
 }
 

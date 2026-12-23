@@ -62,32 +62,53 @@ async function backfillAdminNotifications(adminId: string) {
     message: `${r.playerName} rated ${turfName.get(r.turfId) || "a turf"} ${r.rating}/5.`,
     dedupeKey: `review-created:${r._id}`, createdAt: r.createdAt,
   });
-  // One-time cleanup: fee alerts sent before dedupeKey existed duplicated
-  // with their backfilled copies. Keep the deduped record, remove extras.
-  const feeAlerts = await notifications
-    .find({ userId: adminId, title: "Owner platform fee received" }).toArray();
+  // Batched dedupe: one query for existing keys + one insertMany for the
+  // missing events (was ~90 sequential findOne round-trips per page load).
+  const keys = events.map((e) => e.dedupeKey).filter(Boolean) as string[];
+  const [existing, feeAlerts] = await Promise.all([
+    notifications.find({ userId: adminId, dedupeKey: { $in: keys } })
+      .project({ dedupeKey: 1 }).toArray(),
+    // One-time cleanup: fee alerts sent before dedupeKey existed duplicated
+    // with their backfilled copies. Keep the deduped record, remove extras.
+    notifications.find({ userId: adminId, title: "Owner platform fee received" }).toArray(),
+  ]);
+  const have = new Set(existing.map((n) => n.dedupeKey));
+  const missing = events.filter((e) => !have.has(e.dedupeKey));
   const byMessage = new Map<string, typeof feeAlerts>();
   for (const n of feeAlerts) byMessage.set(n.message, [...(byMessage.get(n.message) || []), n]);
-  for (const group of byMessage.values()) {
-    if (group.length < 2) continue;
+  const dupeIds = [...byMessage.values()].flatMap((group) => {
+    if (group.length < 2) return [];
     const keep = group.find((n) => n.dedupeKey) || group[0];
-    for (const n of group) if (String(n._id) !== String(keep._id)) {
-      await notifications.deleteOne({ _id: n._id });
-    }
-  }
-  for (const e of events) {
-    if (await notifications.findOne({ userId: adminId, dedupeKey: e.dedupeKey })) continue;
-    await notifications.insertOne({ ...e, userId: adminId, isRead: false });
-  }
+    return group.filter((n) => String(n._id) !== String(keep._id)).map((n) => n._id);
+  });
+  await Promise.all([
+    missing.length
+      ? notifications.insertMany(missing.map((e) => ({ ...e, userId: adminId, isRead: false })))
+      : Promise.resolve(),
+    dupeIds.length
+      ? notifications.deleteMany({ _id: { $in: dupeIds } })
+      : Promise.resolve(),
+  ]);
 }
+
+// Backfill only repairs pre-alert history; live events notify instantly via
+// notifyAdmins. Run it at most once per admin per warm instance window so
+// opening Notifications never pays the repair cost on every load.
+const backfillLastRun = new Map<string, number>();
+const BACKFILL_TTL_MS = 5 * 60 * 1000;
 
 // GET /api/notifications — mine, newest first, with unread count
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    if (req.user!.role === "admin") {
+    if (req.user!.role === "admin"
+      && Date.now() - (backfillLastRun.get(req.user!.id) || 0) > BACKFILL_TTL_MS) {
+      backfillLastRun.set(req.user!.id, Date.now());
       try { await backfillAdminNotifications(req.user!.id); }
-      catch (err) { console.error("[backfill] failed:", (err as Error).message); }
+      catch (err) {
+        backfillLastRun.delete(req.user!.id);
+        console.error("[backfill] failed:", (err as Error).message);
+      }
     }
     const notifications = await col<NotificationDoc>("notifications");
     const { page, limit, skip } = pagination(req);
