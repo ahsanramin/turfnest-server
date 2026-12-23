@@ -28,10 +28,21 @@ export async function legacyCreditedTurfIds(): Promise<Map<string, PaymentDoc>> 
   const [payments, turfs] = await Promise.all([col<PaymentDoc>("payments"), col<TurfDoc>("turfs")]);
   const legacy = await payments.find({ purpose: "owner_fee", status: "paid" }).toArray();
   const credited = new Map<string, PaymentDoc>();
+  const leftover: PaymentDoc[] = [];
   for (const pay of legacy) {
     if (pay.turfId) continue;
     const first = await turfs.find({ ownerId: pay.ownerId }).sort({ createdAt: 1 }).limit(1).toArray();
-    if (first[0]) credited.set(String(first[0]._id), pay);
+    if (first[0] && !credited.has(String(first[0]._id))) credited.set(String(first[0]._id), pay);
+    else leftover.push(pay); // e.g. an owner with no turf yet
+  }
+  // Leftover legacy fees credit the oldest still-uncredited turfs, so the
+  // total stays exactly ৳100,000 × number of turfs (never double-charged).
+  if (leftover.length) {
+    const all = await turfs.find({}).sort({ createdAt: 1 }).toArray();
+    for (const pay of leftover) {
+      const next = all.find((x) => !credited.has(String(x._id)));
+      if (next) credited.set(String(next._id), pay);
+    }
   }
   return credited;
 }
