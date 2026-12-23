@@ -134,7 +134,7 @@ Collections: `users`, `turfs`, `bookings`, `payments`, `reviews`, `notifications
 5. **Reviews you can trust.** Only a **completed** booking can be reviewed,
    exactly once (unique index on `reviews.bookingId`); the turf's rating is
    recomputed from all reviews after each insert.
-6. **Graceful degradation.** Missing `STRIPE_SECRET_KEY` / `IMGBB_API_KEY` /
+6. **Graceful degradation.** Missing `STRIPE_SECRET_KEY` (embedded Elements: client also needs `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` in turfnest-client; endpoints `POST /payments/payment-intent` + `POST /payments/verify-intent`, hosted Checkout only fallback) / `IMGBB_API_KEY` /
    Google credentials return clear `503`s instead of crashing; missing
    `MONGODB_URI` still serves the landing page and a degraded `/health`.
 7. **Validation everywhere.** Zod schemas on every write endpoint, Helmet

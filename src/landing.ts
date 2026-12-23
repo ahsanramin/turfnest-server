@@ -15,7 +15,9 @@ const ENDPOINTS: Array<[string, string, string]> = [
   ["POST", "/api/bookings", "Player books a slot (15-min hold, server amount)"],
   ["GET", "/api/bookings/mine · /owner · /", "Player / owner / admin booking lists"],
   ["PATCH", "/api/bookings/:id/status", "Approve / reject / complete / cancel (role rules)"],
-  ["POST", "/api/payments/checkout", "Stripe Checkout session (sandbox)"],
+  ["POST", "/api/payments/payment-intent", "Stripe PaymentIntent for embedded Elements card form (sandbox)"],
+  ["POST", "/api/payments/verify-intent", "Server-side PaymentIntent verification (idempotent)"],
+  ["POST", "/api/payments/checkout", "Stripe hosted Checkout fallback (sandbox)"],
   ["POST", "/api/payments/verify", "Server-side payment verification (idempotent)"],
   ["GET", "/api/payments/mine · /owner · /", "Player / owner / admin payments"],
   ["POST", "/api/reviews", "Review a completed booking (once)"],
@@ -85,7 +87,7 @@ export function landingHtml(): string {
   <div class="cards">
     <div class="card"><h3>JWT + Google OAuth</h3><p>Email/password (bcrypt) and server-side Google code exchange. Role and blocked status are re-read from the DB on every request.</p></div>
     <div class="card"><h3>No double-booking</h3><p>Overlap checks against approved, paid and live-hold bookings. Unpaid holds release the slot after 15 minutes.</p></div>
-    <div class="card"><h3>Verified payments</h3><p>Stripe Checkout with server-side verification and idempotent transaction records — a forged success URL pays nothing.</p></div>
+    <div class="card"><h3>Verified payments</h3><p>Embedded Stripe Elements card form on TurfNest with server-side PaymentIntent verification and idempotent transaction records — a forged success URL pays nothing.</p></div>
     <div class="card"><h3>Three dashboards</h3><p>Player, owner and admin stats with 7-day chart series, notifications, reviews and an admin approval queue.</p></div>
   </div>
   <h2>API reference</h2>
