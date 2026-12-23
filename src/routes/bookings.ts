@@ -8,7 +8,7 @@ import {
   timeToMinutes, withId,
 } from "../utils";
 import { activeBookingFilter } from "./turfs";
-import { ownerPlatformFee } from "./payments";
+import { turfPlatformFee } from "./payments";
 
 const router = Router();
 const HOLD_MINUTES = 15;
@@ -118,7 +118,7 @@ router.post(
     }
     const turfs = await col<TurfDoc>("turfs");
     const turf = await turfs.findOne({ _id: parseObjectId(body.turfId) });
-    if (!turf || turf.status !== "approved" || !(await ownerPlatformFee(turf.ownerId)).paid) {
+    if (!turf || turf.status !== "approved" || !(await turfPlatformFee(String(turf._id))).paid) {
       throw new HttpError(404, "Turf not found or not bookable");
     }
 

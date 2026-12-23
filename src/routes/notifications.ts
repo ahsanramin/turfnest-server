@@ -34,10 +34,10 @@ async function backfillAdminNotifications(adminId: string) {
     dedupeKey: `booking-created:${b._id}`, createdAt: b.createdAt,
   });
   for (const pay of recentPayments) {
-    if (pay.purpose === "owner_fee") events.push({
-      title: "Owner platform fee received", type: "payment", link: "/dashboard/admin/income",
-      message: `${userName.get(pay.ownerId) || "An owner"} paid the ৳100,000 platform fee.`,
-      dedupeKey: `owner-fee-paid:${pay.transactionId}`, createdAt: pay.createdAt,
+    if (pay.purpose === "turf_fee" || pay.purpose === "owner_fee") events.push({
+      title: "Turf publish fee received", type: "payment", link: "/dashboard/admin/approvals",
+      message: `${userName.get(pay.ownerId) || "An owner"} paid the ৳100,000 publish fee${pay.turfId ? ` for ${turfName.get(pay.turfId) || "a turf"}` : ""}.`,
+      dedupeKey: `turf-fee-paid:${pay.transactionId}`, createdAt: pay.createdAt,
     });
     else events.push({
       title: "Booking payment paid", type: "payment", link: "/dashboard/admin/payments",

@@ -1,7 +1,7 @@
 import type { ObjectId } from "mongodb";
 
 export type Role = "player" | "owner" | "admin";
-export type TurfStatus = "pending" | "approved" | "rejected";
+export type TurfStatus = "pending" | "approved" | "rejected" | "unpublished";
 export type BookingStatus =
   | "pending"
   | "approved"
@@ -77,8 +77,8 @@ export interface BookingDoc {
 
 export interface PaymentDoc {
   _id?: ObjectId;
-  purpose?: "booking" | "owner_fee"; // absent on legacy booking payments
-  bookingId: string; // "" for owner_fee payments
+  purpose?: "booking" | "owner_fee" | "turf_fee"; // owner_fee = legacy per-owner fee, credited to one turf
+  bookingId: string; // "" for turf publish-fee payments
   playerId: string;
   ownerId: string;
   turfId: string;

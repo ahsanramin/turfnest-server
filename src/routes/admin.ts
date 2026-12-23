@@ -1,14 +1,14 @@
 import { Router } from "express";
 import type { Filter } from "mongodb";
 import { z } from "zod";
-import { col, notify } from "../db";
+import { col, notify, notifyAdmins } from "../db";
 import { verifyAdmin, verifyToken } from "../middleware/auth";
 import type { BookingDoc, PaymentDoc, TurfDoc, UserDoc } from "../types";
 import {
   asyncHandler, escapeRegex, HttpError, lastDays, pagination,
   parseObjectId, publicTurf, publicUser,
 } from "../utils";
-import { ownerFeeTotals, ownerPlatformFee } from "./payments";
+import { assertTurfFeePaid, ownerFeeTotals, turfPlatformFee } from "./payments";
 
 const router = Router();
 router.use(verifyToken, verifyAdmin);
@@ -73,7 +73,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const turfs = await col<TurfDoc>("turfs");
     const filter: Filter<TurfDoc> = {};
-    if (["pending", "approved", "rejected"].includes(String(req.query.status))) {
+    if (["pending", "approved", "rejected", "unpublished"].includes(String(req.query.status))) {
       filter.status = req.query.status as TurfDoc["status"];
     }
     const { page, limit, skip } = pagination(req);
@@ -83,12 +83,55 @@ router.get(
     ]);
     const data = await Promise.all(rows.map(async (t) => ({
       ...publicTurf(t),
-      ownerFee: await ownerPlatformFee(t.ownerId),
+      turfFee: await turfPlatformFee(String(t._id)),
+      ownerFee: await turfPlatformFee(String(t._id)), // legacy alias
     })));
     res.json({
       success: true, data, total, page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     });
+  }),
+);
+
+// PATCH /api/admin/turfs/:id/publish { published: boolean }
+// Admin may unpublish a live (approved) turf at any moment, and republish it
+// later. Unpublished turfs are hidden from public listing/detail/booking.
+// Republishing still requires the owner's ৳100,000 platform fee paid.
+router.patch(
+  "/turfs/:id/publish",
+  asyncHandler(async (req, res) => {
+    const { published } = z.object({ published: z.boolean() }).parse(req.body);
+    const turfs = await col<TurfDoc>("turfs");
+    const turf = await turfs.findOne({ _id: parseObjectId(req.params.id) });
+    if (!turf) throw new HttpError(404, "Turf not found");
+    if (published) {
+      if (turf.status === "approved") {
+        return res.json({ success: true, data: publicTurf(turf), message: "Turf is already published" });
+      }
+      if (turf.status !== "unpublished") {
+        throw new HttpError(400, `A ${turf.status} turf cannot be published directly — approve it from Turf approvals first`);
+      }
+      await assertTurfFeePaid(turf);
+    } else if (turf.status !== "approved") {
+      throw new HttpError(400, `Only a published turf can be unpublished (current status: ${turf.status})`);
+    }
+    const status: TurfDoc["status"] = published ? "approved" : "unpublished";
+    const updated = await turfs.findOneAndUpdate(
+      { _id: turf._id },
+      { $set: { status, updatedAt: new Date() } },
+      { returnDocument: "after" },
+    );
+    await notify(turf.ownerId,
+      published ? "Turf published again" : "Turf unpublished by admin",
+      published
+        ? `"${turf.name}" is live again for players.`
+        : `"${turf.name}" has been unpublished by the admin and is hidden from players until it is published again.`,
+      "turf", "/dashboard/owner/turfs");
+    await notifyAdmins(published ? "Turf republished" : "Turf unpublished",
+      `"${turf.name}" is now ${status}.`, "turf",
+      "/dashboard/admin/approvals", `turf-status:${turf._id}:${status}:${updated?.updatedAt?.getTime()}`);
+    res.json({ success: true, data: publicTurf(updated!),
+      message: published ? "Turf published" : "Turf unpublished" });
   }),
 );
 
@@ -123,7 +166,7 @@ export async function globalStats() {
     col<UserDoc>("users"), col<TurfDoc>("turfs"),
     col<BookingDoc>("bookings"), col<PaymentDoc>("payments"),
   ]);
-  const [totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs,
+  const [totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs, unpublishedTurfs,
     totalBookings, revenueAgg] = await Promise.all([
     users.countDocuments(),
     users.countDocuments({ role: "player" }),
@@ -131,9 +174,10 @@ export async function globalStats() {
     turfs.countDocuments(),
     turfs.countDocuments({ status: "approved" }),
     turfs.countDocuments({ status: "pending" }),
+    turfs.countDocuments({ status: "unpublished" }),
     bookings.countDocuments(),
     payments.aggregate<{ total: number }>([
-      { $match: { purpose: { $ne: "owner_fee" } } },
+      { $match: { purpose: { $nin: ["turf_fee", "owner_fee"] } } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]).toArray(),
   ]);
@@ -144,12 +188,17 @@ export async function globalStats() {
     .toArray();
   const feeTotals = await ownerFeeTotals();
   return {
-    totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs,
+    totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs, unpublishedTurfs,
     totalBookings,
     totalRevenue: revenueAgg[0]?.total ?? 0,
     adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
     ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
+    turfPublishFeePerTurf: 100_000,
     ownerPlatformFeePerOwner: 100_000,
+    paidTurfCount: feeTotals.paidTurfCount,
+    dueTurfCount: feeTotals.dueTurfCount,
+    turfFeesCollected: feeTotals.turfFeesCollected,
+    turfFeesDue: feeTotals.turfFeesDue,
     paidOwnerCount: feeTotals.paidOwnerCount,
     ownerFeesCollected: feeTotals.ownerFeesCollected,
     ownerFeesDue: feeTotals.ownerFeesDue,

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { col, notify, notifyAdmins } from "../db";
 import { verifyOwner, verifyToken } from "../middleware/auth";
 import type { BookingDoc, TurfDoc } from "../types";
-import { assertOwnerPlatformFeePaid, ownerPlatformFee, paidOwnerIds } from "./payments";
+import { assertTurfFeePaid, ownerPlatformFee, paidTurfIds, turfPlatformFee } from "./payments";
 import {
   asyncHandler, escapeRegex, HttpError, minutesToTime, pagination,
   parseObjectId, publicTurf, slugify, timeToMinutes,
@@ -54,8 +54,9 @@ router.get(
   asyncHandler(async (req, res) => {
     const turfs = await col<TurfDoc>("turfs");
     const q = req.query;
-    // Publish gate (no grandfathering): only fee-paid owners' turfs are public.
-    const filter: Filter<TurfDoc> = { status: "approved", ownerId: { $in: await paidOwnerIds() } };
+    // Publish gate: only turfs whose OWN ৳100,000 fee is paid are public.
+    const paidIds = (await paidTurfIds()).filter((id) => /^[a-f\d]{24}$/i.test(id)).map((id) => parseObjectId(id));
+    const filter: Filter<TurfDoc> = { status: "approved", _id: { $in: paidIds } };
 
     if (typeof q.search === "string" && q.search.trim()) {
       const rx = new RegExp(escapeRegex(q.search.trim()), "i");
@@ -109,7 +110,9 @@ router.get(
       .find({ ownerId: req.user!.id })
       .sort({ createdAt: -1 })
       .toArray();
-    res.json({ success: true, data: await withBookingCounts(data), total: data.length,
+    const withFees = await Promise.all((await withBookingCounts(data)).map(async (t) => ({
+      ...t, turfFee: await turfPlatformFee(String(t._id ?? t.id)) })));
+    res.json({ success: true, data: withFees, total: data.length,
       platformFee: await ownerPlatformFee(req.user!.id) });
   }),
 );
@@ -120,8 +123,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const turf = await findTurfBySlugOrId(req.params.id);
     if (!turf) throw new HttpError(404, "Turf not found");
-    if (turf.status !== "approved" || !(await ownerPlatformFee(turf.ownerId)).paid) {
-      // Pending/rejected turfs and fee-unpaid owners' turfs are not public.
+    if (turf.status !== "approved" || !(await turfPlatformFee(String(turf._id))).paid) {
+      // Pending/rejected/unpublished and fee-unpaid turfs are not public.
       throw new HttpError(404, "Turf not found");
     }
     res.json({ success: true, data: (await withBookingCounts([turf]))[0] });
@@ -223,7 +226,7 @@ router.post(
     if (!pricePerHour) throw new HttpError(400, "pricePerHour is required");
     const address = body.address || body.location;
     if (!address) throw new HttpError(400, "address is required");
-    const fee = await ownerPlatformFee(req.user!.id);
+    const fee = await ownerPlatformFee(req.user!.id); // summary; new turf fee is due per turf
     const images = body.images.length ? body.images : body.image ? [body.image] : [];
     const now = new Date();
     const doc: TurfDoc = {
@@ -241,12 +244,10 @@ router.post(
     const { insertedId } = await turfs.insertOne(doc);
     doc._id = insertedId;
     await notifyAdmins("New turf submitted",
-      `${req.user!.name} submitted "${name}" (${body.area}). ${fee.paid ? "Platform fee paid — ready for approval." : "Platform fee unpaid — cannot publish yet."}`,
+      `${req.user!.name} submitted "${name}" (${body.area}). Its ৳100,000 publish fee is unpaid — cannot publish until paid.`,
       "turf", "/dashboard/admin/approvals", `turf-submitted:${doc._id}`);
     res.status(201).json({ success: true, data: publicTurf(doc), platformFee: fee,
-      message: fee.paid
-        ? "Turf submitted as pending. An admin must approve it before it is published."
-        : "Turf saved as pending. It cannot be published until you pay the ৳100,000 platform fee (Owner dashboard → Income) and an admin approves it." });
+      message: "Turf saved as pending. Pay this turf's ৳100,000 publish fee (Owner dashboard → My turfs), then an admin approves it to publish." });
   }),
 );
 
@@ -268,7 +269,7 @@ router.patch(
   asyncHandler(async (req, res) => {
     const { turfs, turf } = await loadOwnedOrAdmin(req);
     const body = turfInput.partial().extend({
-      status: z.enum(["pending", "approved", "rejected"]).optional(),
+      status: z.enum(["pending", "approved", "rejected", "unpublished"]).optional(),
     }).parse(req.body);
 
     const set: Partial<TurfDoc> = { updatedAt: new Date() };
@@ -294,11 +295,9 @@ router.patch(
       if (req.user!.role !== "admin") {
         throw new HttpError(403, "Only admin can approve or reject a turf");
       }
-      // Publish gate: approving (publishing) requires the owner's fee paid.
-      // No grandfathering — every owner must pay; public listing/detail also
-      // hide approved turfs while the owner's fee is unpaid.
+      // Publish gate: approving requires THIS turf's own fee paid.
       if (body.status === "approved" && turf.status !== "approved") {
-        await assertOwnerPlatformFeePaid(turf.ownerId);
+        await assertTurfFeePaid(turf);
       }
       set.status = body.status;
     }
@@ -312,12 +311,18 @@ router.patch(
       { returnDocument: "after" },
     );
     if (body.status && body.status !== turf.status) {
-      await notify(turf.ownerId, body.status === "approved" ? "Turf published" : "Turf rejected",
+      await notify(turf.ownerId,
+        body.status === "approved" ? "Turf published"
+          : body.status === "unpublished" ? "Turf unpublished by admin" : "Turf rejected",
         body.status === "approved"
           ? `"${turf.name}" is approved and now live for players.`
-          : `"${turf.name}" was rejected by the admin.`,
+          : body.status === "unpublished"
+            ? `"${turf.name}" has been unpublished by the admin and is hidden from players until it is published again.`
+            : `"${turf.name}" was rejected by the admin.`,
         "turf", "/dashboard/owner/turfs");
-      await notifyAdmins(body.status === "approved" ? "Turf approved" : "Turf rejected",
+      await notifyAdmins(
+        body.status === "approved" ? "Turf approved"
+          : body.status === "unpublished" ? "Turf unpublished" : "Turf rejected",
         `"${turf.name}" is now ${body.status}.`, "turf",
         "/dashboard/admin/approvals", `turf-status:${turf._id}:${body.status}:${updated?.updatedAt?.getTime()}`);
     }

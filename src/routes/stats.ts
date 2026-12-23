@@ -2,9 +2,9 @@ import { Router } from "express";
 import { col } from "../db";
 import { verifyToken } from "../middleware/auth";
 import type { BookingDoc, PaymentDoc, ReviewDoc, TurfDoc, UserDoc } from "../types";
-import { asyncHandler } from "../utils";
+import { asyncHandler, parseObjectId } from "../utils";
 import { chartSeries, globalStats } from "./admin";
-import { ownerPlatformFee, paidOwnerIds } from "./payments";
+import { ownerPlatformFee, paidTurfIds } from "./payments";
 
 const router = Router();
 
@@ -16,7 +16,8 @@ router.get(
       col<TurfDoc>("turfs"), col<UserDoc>("users"),
       col<BookingDoc>("bookings"), col<ReviewDoc>("reviews"),
     ]);
-    const publicFilter = { status: "approved" as const, ownerId: { $in: await paidOwnerIds() } };
+    const paidIds = (await paidTurfIds()).filter((id) => /^[a-f\d]{24}$/i.test(id)).map((id) => parseObjectId(id));
+    const publicFilter = { status: "approved" as const, _id: { $in: paidIds } };
     const [totalTurfs, totalPlayers, totalOwners, totalBookings, totalReviews, areas, sports, ratingAgg] =
       await Promise.all([
         turfs.countDocuments(publicFilter),
@@ -65,7 +66,7 @@ router.get(
           bookings.countDocuments({ ownerId: me.id }),
           bookings.countDocuments({ ownerId: me.id, status: "pending" }),
           payments.aggregate<{ total: number }>([
-            { $match: { ownerId: me.id, purpose: { $ne: "owner_fee" } } },
+            { $match: { ownerId: me.id, purpose: { $nin: ["turf_fee", "owner_fee"] } } },
             { $group: { _id: null, total: { $sum: "$amount" } } },
           ]).toArray(),
         ]);
@@ -77,9 +78,10 @@ router.get(
           totalRevenue: revenueAgg[0]?.total ?? 0,
           adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
           ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
-          platformFeeDue: fee.paid ? 0 : fee.amount,
+          platformFeeDue: fee.dueAmount,
           platformFeeStatus: fee.status,
-          platformFeePaidAt: fee.paidAt,
+          turfFeePerTurf: fee.amount, paidTurfCount: fee.paidTurfCount,
+          dueTurfCount: fee.dueTurfCount, turfCount: fee.turfCount,
           chart: await chartSeries({ ownerId: me.id }),
         },
       });
@@ -95,7 +97,7 @@ router.get(
       }),
       bookings.countDocuments({ playerId: me.id, status: "completed" }),
       payments.aggregate<{ total: number }>([
-        { $match: { playerId: me.id, purpose: { $ne: "owner_fee" } } },
+        { $match: { playerId: me.id, purpose: { $nin: ["turf_fee", "owner_fee"] } } },
         { $group: { _id: null, total: { $sum: "$amount" } } },
       ]).toArray(),
       bookings.aggregate<{ _id: string; count: number }>([
