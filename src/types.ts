@@ -21,6 +21,8 @@ export interface UserDoc {
   provider: "credentials" | "google";
   googleId?: string;
   isBlocked: boolean;
+  platformFeePaidAt?: Date; // set only after server-verified owner_fee payment
+  platformFeeTransactionId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -75,7 +77,8 @@ export interface BookingDoc {
 
 export interface PaymentDoc {
   _id?: ObjectId;
-  bookingId: string;
+  purpose?: "booking" | "owner_fee"; // absent on legacy booking payments
+  bookingId: string; // "" for owner_fee payments
   playerId: string;
   ownerId: string;
   turfId: string;
@@ -122,6 +125,7 @@ export interface AuthUser {
   phone?: string;
   image?: string;
   isBlocked: boolean;
+  platformFeePaidAt?: Date;
 }
 
 declare global {

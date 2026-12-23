@@ -18,6 +18,52 @@ export const ADMIN_COMMISSION_RATE = 0.10;
 export const commissionOf = (amount: number) => Math.round(amount * ADMIN_COMMISSION_RATE);
 export const ownerNetOf = (amount: number) => amount - commissionOf(amount);
 
+/** Owner platform-fee state, derived only from a real verified payment record. */
+export async function ownerPlatformFee(ownerId: string) {
+  const payments = await col<PaymentDoc>("payments");
+  const paid = await payments.findOne({ purpose: "owner_fee", ownerId, status: "paid" });
+  return {
+    amount: OWNER_PLATFORM_FEE_BDT,
+    paid: !!paid,
+    status: paid ? ("paid" as const) : ("pending" as const),
+    paidAt: paid?.createdAt,
+    transactionId: paid?.transactionId,
+  };
+}
+
+/** Publish gate: no turf goes live until the owner's ৳100,000 fee is paid. */
+export async function paidOwnerIds(): Promise<string[]> {
+  const payments = await col<PaymentDoc>("payments");
+  return payments.distinct("ownerId", { purpose: "owner_fee", status: "paid" });
+}
+
+export async function assertOwnerPlatformFeePaid(ownerId: string) {
+  const fee = await ownerPlatformFee(ownerId);
+  if (!fee.paid) {
+    throw new HttpError(403,
+      "Turf cannot be published: the owner has not paid the ৳100,000 TurfNest platform fee yet. " +
+      "The turf stays pending until the fee is paid from Owner dashboard → Income.");
+  }
+  return fee;
+}
+
+/** Real fee totals for admin income (collected vs still due). */
+export async function ownerFeeTotals() {
+  const [payments, users] = await Promise.all([col<PaymentDoc>("payments"), col<UserDoc>("users")]);
+  const [ownerCount, feeRows] = await Promise.all([
+    users.countDocuments({ role: "owner" }),
+    payments.find({ purpose: "owner_fee", status: "paid" }).toArray(),
+  ]);
+  const paidOwnerIds = new Set(feeRows.map((r) => r.ownerId));
+  const collected = feeRows.reduce((s, r) => s + r.amount, 0);
+  return {
+    ownerCount,
+    paidOwnerCount: paidOwnerIds.size,
+    ownerFeesCollected: collected,
+    ownerFeesDue: Math.max(0, ownerCount - paidOwnerIds.size) * OWNER_PLATFORM_FEE_BDT,
+  };
+}
+
 function stripeClient(): Stripe {
   if (!config.stripeSecretKey) {
     throw new HttpError(503, "Payments are not configured. Set STRIPE_SECRET_KEY (test key).");
@@ -68,6 +114,7 @@ async function finalizePayment(opts: {
     return { alreadyVerified: true, payment: withId(existing), booking: booking ? withId(booking) : null };
   }
   const payment: PaymentDoc = {
+    purpose: "booking",
     bookingId: String(opts.booking._id),
     playerId: opts.playerId,
     ownerId: opts.booking.ownerId,
@@ -173,6 +220,83 @@ router.post(
   }),
 );
 
+// GET /api/payments/owner-fee — owner: own platform-fee status
+router.get("/owner-fee", verifyToken, verifyOwner, asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await ownerPlatformFee(req.user!.id) });
+}));
+
+// POST /api/payments/owner-fee/payment-intent — owner (embedded Elements, purpose=owner_fee)
+router.post("/owner-fee/payment-intent", verifyToken, verifyOwner, asyncHandler(async (req, res) => {
+  const fee = await ownerPlatformFee(req.user!.id);
+  if (fee.paid) throw new HttpError(409, "Platform fee is already paid");
+  const stripe = stripeClient();
+  const intent = await stripe.paymentIntents.create(
+    {
+      amount: OWNER_PLATFORM_FEE_BDT, // BDT amount as USD cents (sandbox), server-computed
+      currency: "usd",
+      payment_method_types: ["card"],
+      receipt_email: req.user!.email,
+      description: `TurfNest owner platform fee (৳${OWNER_PLATFORM_FEE_BDT}) — ${req.user!.name}`,
+      metadata: { purpose: "owner_fee", ownerId: req.user!.id, amountBdt: String(OWNER_PLATFORM_FEE_BDT) },
+    },
+    { idempotencyKey: `turfnest-owner-fee-${req.user!.id}-${OWNER_PLATFORM_FEE_BDT}` },
+  );
+  res.json({ success: true, clientSecret: intent.client_secret, paymentIntentId: intent.id,
+    amount: OWNER_PLATFORM_FEE_BDT, currency: "BDT", purpose: "owner_fee" });
+}));
+
+// POST /api/payments/owner-fee/verify-intent — owner; server verifies with Stripe, idempotent
+router.post("/owner-fee/verify-intent", verifyToken, verifyOwner, asyncHandler(async (req, res) => {
+  const { paymentIntentId } = z.object({ paymentIntentId: z.string().min(1) }).parse(req.body);
+  const stripe = stripeClient();
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+  if (intent.status !== "succeeded") throw new HttpError(400, "Payment is not completed yet");
+  if (intent.metadata?.purpose !== "owner_fee") throw new HttpError(400, "Payment is not an owner platform fee");
+  if (intent.metadata?.ownerId !== req.user!.id) throw new HttpError(403, "This payment belongs to another owner");
+  if (intent.amount !== OWNER_PLATFORM_FEE_BDT || intent.currency !== "usd" ||
+      intent.amount_received !== OWNER_PLATFORM_FEE_BDT) {
+    throw new HttpError(400, "Paid amount does not match the ৳100,000 platform fee");
+  }
+  const payments = await col<PaymentDoc>("payments");
+  const existing = await payments.findOne({ transactionId: intent.id });
+  if (existing) {
+    return res.json({ success: true, alreadyVerified: true, payment: withId(existing),
+      data: await ownerPlatformFee(req.user!.id) });
+  }
+  const already = await ownerPlatformFee(req.user!.id);
+  if (already.paid) throw new HttpError(409, "Platform fee is already paid");
+  const payment: PaymentDoc = {
+    purpose: "owner_fee", bookingId: "", playerId: req.user!.id, ownerId: req.user!.id,
+    turfId: "", amount: OWNER_PLATFORM_FEE_BDT, currency: "BDT",
+    stripeAmount: intent.amount_received, stripeCurrency: "usd",
+    transactionId: intent.id, method: "stripe", status: "paid", createdAt: new Date(),
+  };
+  try {
+    const { insertedId } = await payments.insertOne(payment);
+    payment._id = insertedId;
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) {
+      const winner = await payments.findOne({ transactionId: intent.id });
+      return res.json({ success: true, alreadyVerified: true, payment: winner && withId(winner),
+        data: await ownerPlatformFee(req.user!.id) });
+    }
+    throw err;
+  }
+  const users = await col<UserDoc>("users");
+  await users.updateOne({ _id: parseObjectId(req.user!.id) },
+    { $set: { platformFeePaidAt: new Date(), platformFeeTransactionId: intent.id, updatedAt: new Date() } });
+  await notify(req.user!.id, "Platform fee paid",
+    "Your ৳100,000 TurfNest platform fee is paid. Your turfs can now be published after admin approval.",
+    "payment", "/dashboard/owner/income");
+  const admins = await users.find({ role: "admin" }).toArray();
+  for (const a of admins) {
+    await notify(String(a._id), "Owner platform fee received",
+      `${req.user!.name} paid the ৳100,000 platform fee.`, "payment", "/dashboard/admin/income");
+  }
+  res.json({ success: true, alreadyVerified: false, payment: withId(payment),
+    data: await ownerPlatformFee(req.user!.id) });
+}));
+
 // POST /api/payments/checkout — DISABLED. TurfNest payments happen only on
 // our own /payment/[bookingId] page (embedded Elements). Returning 410 here
 // guarantees no client build can ever redirect a player to hosted checkout.
@@ -229,6 +353,7 @@ router.post(
     }
 
     const payment: PaymentDoc = {
+      purpose: "booking",
       bookingId,
       playerId: req.user!.id,
       ownerId: booking.ownerId,
@@ -300,13 +425,14 @@ async function enrichPayments(rows: PaymentDoc[]) {
       playerEmail: payer?.email,
       ownerName: owner?.name,
       ownerEmail: owner?.email,
-      turfName: turfMap.get(p.turfId)?.name,
-      bookingReference: booking?.reference,
-      reference: booking?.reference,
+      purpose: p.purpose || "booking",
+      turfName: p.purpose === "owner_fee" ? "Owner platform fee" : turfMap.get(p.turfId)?.name,
+      bookingReference: p.purpose === "owner_fee" ? "OWNER-FEE" : booking?.reference,
+      reference: p.purpose === "owner_fee" ? "OWNER-FEE" : booking?.reference,
       bookingDate: booking?.bookingDate,
       startTime: booking?.startTime,
-      commission: p.status === "paid" ? commissionOf(p.amount) : 0,
-      ownerNet: p.status === "paid" ? ownerNetOf(p.amount) : 0,
+      commission: p.status === "paid" && p.purpose !== "owner_fee" ? commissionOf(p.amount) : 0,
+      ownerNet: p.status === "paid" && p.purpose !== "owner_fee" ? ownerNetOf(p.amount) : 0,
     };
   });
 }
@@ -319,12 +445,11 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
     payments.countDocuments(filter),
   ]);
   const paidAgg = await payments.aggregate<{ total: number; count: number }>([
-    { $match: { ...filter, status: "paid" } },
+    { $match: { ...filter, status: "paid", purpose: { $ne: "owner_fee" } } },
     { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
   ]).toArray();
   const paidTotal = paidAgg[0]?.total ?? 0;
-  const users = await col<UserDoc>("users");
-  const ownerCount = await users.countDocuments({ role: "owner" });
+  const feeTotals = await ownerFeeTotals();
   return {
     data: await enrichPayments(rows), total, page,
     totalPages: Math.max(1, Math.ceil(total / limit)),
@@ -333,9 +458,11 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
       adminCommission: commissionOf(paidTotal),
       ownerNet: ownerNetOf(paidTotal),
       ownerPlatformFeePerOwner: OWNER_PLATFORM_FEE_BDT,
-      ownerCount,
-      ownerFeesDue: ownerCount * OWNER_PLATFORM_FEE_BDT,
-      ownerFeeStatus: "pending",
+      ownerCount: feeTotals.ownerCount,
+      paidOwnerCount: feeTotals.paidOwnerCount,
+      ownerFeesCollected: feeTotals.ownerFeesCollected,
+      ownerFeesDue: feeTotals.ownerFeesDue,
+      ownerFeeStatus: feeTotals.ownerFeesDue === 0 ? "paid" : "pending",
     },
   };
 }

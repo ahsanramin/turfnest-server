@@ -4,6 +4,7 @@ import { verifyToken } from "../middleware/auth";
 import type { BookingDoc, PaymentDoc, ReviewDoc, TurfDoc, UserDoc } from "../types";
 import { asyncHandler } from "../utils";
 import { chartSeries, globalStats } from "./admin";
+import { ownerPlatformFee, paidOwnerIds } from "./payments";
 
 const router = Router();
 
@@ -15,15 +16,16 @@ router.get(
       col<TurfDoc>("turfs"), col<UserDoc>("users"),
       col<BookingDoc>("bookings"), col<ReviewDoc>("reviews"),
     ]);
+    const publicFilter = { status: "approved" as const, ownerId: { $in: await paidOwnerIds() } };
     const [totalTurfs, totalPlayers, totalOwners, totalBookings, totalReviews, areas, sports, ratingAgg] =
       await Promise.all([
-        turfs.countDocuments({ status: "approved" }),
+        turfs.countDocuments(publicFilter),
         users.countDocuments({ role: "player" }),
         users.countDocuments({ role: "owner" }),
         bookings.countDocuments(),
         reviews.countDocuments(),
-        turfs.distinct("area", { status: "approved" }),
-        turfs.distinct("sport", { status: "approved" }),
+        turfs.distinct("area", publicFilter),
+        turfs.distinct("sport", publicFilter),
         turfs.aggregate<{ avg: number }>([
           { $match: { status: "approved", reviewCount: { $gt: 0 } } },
           { $group: { _id: null, avg: { $avg: "$rating" } } },
@@ -63,10 +65,11 @@ router.get(
           bookings.countDocuments({ ownerId: me.id }),
           bookings.countDocuments({ ownerId: me.id, status: "pending" }),
           payments.aggregate<{ total: number }>([
-            { $match: { ownerId: me.id } },
+            { $match: { ownerId: me.id, purpose: { $ne: "owner_fee" } } },
             { $group: { _id: null, total: { $sum: "$amount" } } },
           ]).toArray(),
         ]);
+      const fee = await ownerPlatformFee(me.id);
       return res.json({
         success: true, role: me.role,
         data: {
@@ -74,8 +77,9 @@ router.get(
           totalRevenue: revenueAgg[0]?.total ?? 0,
           adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
           ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
-          platformFeeDue: 100_000,
-          platformFeeStatus: "pending",
+          platformFeeDue: fee.paid ? 0 : fee.amount,
+          platformFeeStatus: fee.status,
+          platformFeePaidAt: fee.paidAt,
           chart: await chartSeries({ ownerId: me.id }),
         },
       });
@@ -91,7 +95,7 @@ router.get(
       }),
       bookings.countDocuments({ playerId: me.id, status: "completed" }),
       payments.aggregate<{ total: number }>([
-        { $match: { playerId: me.id } },
+        { $match: { playerId: me.id, purpose: { $ne: "owner_fee" } } },
         { $group: { _id: null, total: { $sum: "$amount" } } },
       ]).toArray(),
       bookings.aggregate<{ _id: string; count: number }>([

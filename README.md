@@ -157,6 +157,6 @@ hosting dashboard — never commit real secrets.
 
 ## Money rules
 
-- Every turf owner owes the admin a **৳100,000 platform/onboarding fee** (status: pending until a real paid record exists — never faked).
+- Every turf owner must pay the admin a one-time **৳100,000 platform fee** (`purpose=owner_fee`, embedded Stripe Elements on `/payment/owner-fee`, server-verified, no webhook). **No turf is published until the fee is paid** — new turfs stay pending, admin approval is blocked (403), and existing turfs of unpaid owners stay hidden from players (no grandfathering). Fee status comes only from a real verified payment record — never faked.
 - On every **paid booking**, the admin takes **10% commission** and the owner nets **90%**, calculated only from real paid bookings.
 - Players first review the booking on TurfNest's own premium payment page (`/payment/[bookingId]`); only the final card step opens Stripe's secure sandbox checkout, and the server verifies payment afterwards (no webhook).

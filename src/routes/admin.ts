@@ -8,6 +8,7 @@ import {
   asyncHandler, escapeRegex, HttpError, lastDays, pagination,
   parseObjectId, publicTurf, publicUser,
 } from "../utils";
+import { ownerFeeTotals, ownerPlatformFee } from "./payments";
 
 const router = Router();
 router.use(verifyToken, verifyAdmin);
@@ -80,8 +81,12 @@ router.get(
       turfs.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
       turfs.countDocuments(filter),
     ]);
+    const data = await Promise.all(rows.map(async (t) => ({
+      ...publicTurf(t),
+      ownerFee: await ownerPlatformFee(t.ownerId),
+    })));
     res.json({
-      success: true, data: rows.map(publicTurf), total, page,
+      success: true, data, total, page,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     });
   }),
@@ -128,6 +133,7 @@ export async function globalStats() {
     turfs.countDocuments({ status: "pending" }),
     bookings.countDocuments(),
     payments.aggregate<{ total: number }>([
+      { $match: { purpose: { $ne: "owner_fee" } } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]).toArray(),
   ]);
@@ -136,6 +142,7 @@ export async function globalStats() {
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ])
     .toArray();
+  const feeTotals = await ownerFeeTotals();
   return {
     totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs,
     totalBookings,
@@ -143,8 +150,11 @@ export async function globalStats() {
     adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
     ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
     ownerPlatformFeePerOwner: 100_000,
-    ownerFeesDue: owners * 100_000,
-    ownerFeeStatus: "pending",
+    paidOwnerCount: feeTotals.paidOwnerCount,
+    ownerFeesCollected: feeTotals.ownerFeesCollected,
+    ownerFeesDue: feeTotals.ownerFeesDue,
+    ownerFeeStatus: feeTotals.ownerFeesDue === 0 ? "paid" : "pending",
+    totalAdminIncome: Math.round((revenueAgg[0]?.total ?? 0) * 0.10) + feeTotals.ownerFeesCollected,
     bookingsByStatus: Object.fromEntries(byStatus.map((s) => [s._id, s.count])),
     chart: await chartSeries({}),
   };

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { col } from "../db";
 import { verifyOwner, verifyToken } from "../middleware/auth";
 import type { BookingDoc, TurfDoc } from "../types";
+import { assertOwnerPlatformFeePaid, ownerPlatformFee, paidOwnerIds } from "./payments";
 import {
   asyncHandler, escapeRegex, HttpError, minutesToTime, pagination,
   parseObjectId, publicTurf, slugify, timeToMinutes,
@@ -53,7 +54,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const turfs = await col<TurfDoc>("turfs");
     const q = req.query;
-    const filter: Filter<TurfDoc> = { status: "approved" };
+    // Publish gate (no grandfathering): only fee-paid owners' turfs are public.
+    const filter: Filter<TurfDoc> = { status: "approved", ownerId: { $in: await paidOwnerIds() } };
 
     if (typeof q.search === "string" && q.search.trim()) {
       const rx = new RegExp(escapeRegex(q.search.trim()), "i");
@@ -107,7 +109,8 @@ router.get(
       .find({ ownerId: req.user!.id })
       .sort({ createdAt: -1 })
       .toArray();
-    res.json({ success: true, data: await withBookingCounts(data), total: data.length });
+    res.json({ success: true, data: await withBookingCounts(data), total: data.length,
+      platformFee: await ownerPlatformFee(req.user!.id) });
   }),
 );
 
@@ -117,8 +120,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const turf = await findTurfBySlugOrId(req.params.id);
     if (!turf) throw new HttpError(404, "Turf not found");
-    if (turf.status !== "approved") {
-      // Non-approved turfs are not public. (Owner/admin preview goes via /mine or admin lists.)
+    if (turf.status !== "approved" || !(await ownerPlatformFee(turf.ownerId)).paid) {
+      // Pending/rejected turfs and fee-unpaid owners' turfs are not public.
       throw new HttpError(404, "Turf not found");
     }
     res.json({ success: true, data: (await withBookingCounts([turf]))[0] });
@@ -188,15 +191,18 @@ const turfInput = z.object({
   description: z.string().trim().min(10),
   sport: z.string().trim().min(2),
   area: z.string().trim().min(2),
-  address: z.string().trim().min(3),
+  address: z.string().trim().min(3).optional(),
+  location: z.string().trim().min(3).optional(),
   city: z.string().trim().default("Dhaka"),
   pricePerHour: z.coerce.number().positive().optional(),
   price: z.coerce.number().positive().optional(),
   indoorOutdoor: z.enum(["indoor", "outdoor"]).default("outdoor"),
-  surface: z.string().trim().min(2).default("Artificial Grass"),
+  surface: z.string().trim().min(2).optional(),
+  surfaceType: z.string().trim().min(2).optional(),
   size: z.string().trim().optional(),
   capacity: z.coerce.number().int().positive().optional(),
-  amenities: z.array(z.string()).default([]),
+  amenities: z.array(z.string()).optional(),
+  facilities: z.array(z.string()).optional(),
   images: z.array(z.string()).default([]),
   image: z.string().trim().optional(),
   openingTime: z.string().regex(/^\d{2}:\d{2}$/).default("06:00"),
@@ -215,13 +221,16 @@ router.post(
     const pricePerHour = body.pricePerHour ?? body.price;
     if (!name) throw new HttpError(400, "name is required");
     if (!pricePerHour) throw new HttpError(400, "pricePerHour is required");
+    const address = body.address || body.location;
+    if (!address) throw new HttpError(400, "address is required");
+    const fee = await ownerPlatformFee(req.user!.id);
     const images = body.images.length ? body.images : body.image ? [body.image] : [];
     const now = new Date();
     const doc: TurfDoc = {
       name, description: body.description, sport: body.sport, area: body.area,
-      address: body.address, city: body.city, pricePerHour,
-      indoorOutdoor: body.indoorOutdoor, surface: body.surface,
-      size: body.size, capacity: body.capacity, amenities: body.amenities,
+      address, city: body.city, pricePerHour,
+      indoorOutdoor: body.indoorOutdoor, surface: body.surface || body.surfaceType || "Artificial Grass",
+      size: body.size, capacity: body.capacity, amenities: body.amenities || body.facilities || [],
       images, openingTime: body.openingTime, closingTime: body.closingTime,
       status: "pending", // business rule: new turfs need admin approval
       ownerId: req.user!.id, ownerName: req.user!.name, ownerEmail: req.user!.email,
@@ -231,7 +240,10 @@ router.post(
     const turfs = await col<TurfDoc>("turfs");
     const { insertedId } = await turfs.insertOne(doc);
     doc._id = insertedId;
-    res.status(201).json({ success: true, data: publicTurf(doc) });
+    res.status(201).json({ success: true, data: publicTurf(doc), platformFee: fee,
+      message: fee.paid
+        ? "Turf submitted as pending. An admin must approve it before it is published."
+        : "Turf saved as pending. It cannot be published until you pay the ৳100,000 platform fee (Owner dashboard → Income) and an admin approves it." });
   }),
 );
 
@@ -261,15 +273,15 @@ router.patch(
     if (body.description) set.description = body.description;
     if (body.sport) set.sport = body.sport;
     if (body.area) set.area = body.area;
-    if (body.address) set.address = body.address;
+    if (body.address || body.location) set.address = body.address || body.location;
     if (body.city) set.city = body.city;
     const price = body.pricePerHour ?? body.price;
     if (price) set.pricePerHour = price;
     if (body.indoorOutdoor) set.indoorOutdoor = body.indoorOutdoor;
-    if (body.surface) set.surface = body.surface;
+    if (body.surface || body.surfaceType) set.surface = body.surface || body.surfaceType;
     if (body.size) set.size = body.size;
     if (body.capacity) set.capacity = body.capacity;
-    if (body.amenities) set.amenities = body.amenities;
+    if (body.amenities || body.facilities) set.amenities = body.amenities || body.facilities;
     if (body.images?.length) set.images = body.images;
     else if (body.image) set.images = [body.image];
     if (body.openingTime) set.openingTime = body.openingTime;
@@ -278,6 +290,12 @@ router.patch(
     if (body.status) {
       if (req.user!.role !== "admin") {
         throw new HttpError(403, "Only admin can approve or reject a turf");
+      }
+      // Publish gate: approving (publishing) requires the owner's fee paid.
+      // No grandfathering — every owner must pay; public listing/detail also
+      // hide approved turfs while the owner's fee is unpaid.
+      if (body.status === "approved" && turf.status !== "approved") {
+        await assertOwnerPlatformFeePaid(turf.ownerId);
       }
       set.status = body.status;
     }

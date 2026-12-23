@@ -41,6 +41,7 @@ export function publicUser(u: UserDoc): AuthUser & { createdAt?: Date } {
     phone: u.phone,
     image: u.image,
     isBlocked: !!u.isBlocked,
+    platformFeePaidAt: u.platformFeePaidAt,
     createdAt: u.createdAt,
   };
 }
