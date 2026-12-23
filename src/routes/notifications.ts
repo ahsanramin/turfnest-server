@@ -62,6 +62,19 @@ async function backfillAdminNotifications(adminId: string) {
     message: `${r.playerName} rated ${turfName.get(r.turfId) || "a turf"} ${r.rating}/5.`,
     dedupeKey: `review-created:${r._id}`, createdAt: r.createdAt,
   });
+  // One-time cleanup: fee alerts sent before dedupeKey existed duplicated
+  // with their backfilled copies. Keep the deduped record, remove extras.
+  const feeAlerts = await notifications
+    .find({ userId: adminId, title: "Owner platform fee received" }).toArray();
+  const byMessage = new Map<string, typeof feeAlerts>();
+  for (const n of feeAlerts) byMessage.set(n.message, [...(byMessage.get(n.message) || []), n]);
+  for (const group of byMessage.values()) {
+    if (group.length < 2) continue;
+    const keep = group.find((n) => n.dedupeKey) || group[0];
+    for (const n of group) if (String(n._id) !== String(keep._id)) {
+      await notifications.deleteOne({ _id: n._id });
+    }
+  }
   for (const e of events) {
     if (await notifications.findOne({ userId: adminId, dedupeKey: e.dedupeKey })) continue;
     await notifications.insertOne({ ...e, userId: adminId, isRead: false });
