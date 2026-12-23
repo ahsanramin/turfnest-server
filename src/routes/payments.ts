@@ -569,20 +569,29 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
     payments.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
     payments.countDocuments(filter),
   ]);
-  const [paidAgg, feeTotals, data] = await Promise.all([
+  const [paidAgg, feeAgg, feeTotals, data] = await Promise.all([
     payments.aggregate<{ total: number; count: number }>([
       { $match: { ...filter, status: "paid", purpose: { $nin: [...FEE_PURPOSES] } } },
+      { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+    ]).toArray(),
+    payments.aggregate<{ total: number; count: number }>([
+      { $match: { ...filter, status: "paid", purpose: { $in: [...FEE_PURPOSES] } } },
       { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
     ]).toArray(),
     ownerFeeTotals(),
     enrichPayments(rows),
   ]);
   const paidTotal = paidAgg[0]?.total ?? 0;
+  const scopedFeesCollected = feeAgg[0]?.total ?? 0;
   return {
     data, total, page,
     totalPages: Math.max(1, Math.ceil(total / limit)),
     summary: {
       paidTotal, paidCount: paidAgg[0]?.count ?? 0,
+      bookingCollected: paidTotal,
+      turfFeesCollectedScoped: scopedFeesCollected,
+      turfFeePaidCount: feeAgg[0]?.count ?? 0,
+      totalCollected: paidTotal + scopedFeesCollected,
       adminCommission: commissionOf(paidTotal),
       ownerNet: ownerNetOf(paidTotal),
       turfPublishFeePerTurf: TURF_PUBLISH_FEE_BDT,
