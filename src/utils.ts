@@ -46,9 +46,13 @@ export function publicUser(u: UserDoc): AuthUser & { createdAt?: Date } {
 }
 
 /** Turf serialization adds client-friendly aliases (title, price, image). */
+export const slugify = (name: string) =>
+  name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
 export function publicTurf(t: TurfDoc & Document) {
   return {
     ...t,
+    slug: slugify(t.name),
     id: String(t._id),
     title: t.name,
     price: t.pricePerHour,

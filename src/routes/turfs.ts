@@ -6,10 +6,22 @@ import { verifyOwner, verifyToken } from "../middleware/auth";
 import type { BookingDoc, TurfDoc } from "../types";
 import {
   asyncHandler, escapeRegex, HttpError, minutesToTime, pagination,
-  parseObjectId, publicTurf, timeToMinutes,
+  parseObjectId, publicTurf, slugify, timeToMinutes,
 } from "../utils";
 
 const router = Router();
+
+/** Resolve a turf by ObjectId or by name slug (e.g. bashundhara-basketball-court). */
+async function findTurfBySlugOrId(param: string) {
+  const turfs = await col<TurfDoc>("turfs");
+  if (/^[a-f\d]{24}$/i.test(param)) {
+    const byId = await turfs.findOne({ _id: parseObjectId(param) });
+    if (byId) return byId;
+  }
+  const slug = slugify(decodeURIComponent(param));
+  const all = await turfs.find({}).toArray();
+  return all.find((x) => slugify(x.name) === slug) || null;
+}
 
 /** Real booking count per turf (cancelled/rejected excluded). */
 async function withBookingCounts<T extends TurfDoc>(rows: T[]) {
@@ -103,8 +115,7 @@ router.get(
 router.get(
   "/:id",
   asyncHandler(async (req, res) => {
-    const turfs = await col<TurfDoc>("turfs");
-    const turf = await turfs.findOne({ _id: parseObjectId(req.params.id) });
+    const turf = await findTurfBySlugOrId(req.params.id);
     if (!turf) throw new HttpError(404, "Turf not found");
     if (turf.status !== "approved") {
       // Non-approved turfs are not public. (Owner/admin preview goes via /mine or admin lists.)
@@ -122,8 +133,7 @@ router.get(
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       throw new HttpError(400, "Query ?date=YYYY-MM-DD is required");
     }
-    const turfs = await col<TurfDoc>("turfs");
-    const turf = await turfs.findOne({ _id: parseObjectId(req.params.id) });
+    const turf = await findTurfBySlugOrId(req.params.id);
     if (!turf) throw new HttpError(404, "Turf not found");
 
     const bookings = await col<BookingDoc>("bookings");
