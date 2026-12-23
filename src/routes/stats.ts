@@ -72,6 +72,10 @@ router.get(
         data: {
           totalTurfs, approvedTurfs, pendingTurfs, totalBookings, pendingBookings,
           totalRevenue: revenueAgg[0]?.total ?? 0,
+          adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
+          ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
+          platformFeeDue: 100_000,
+          platformFeeStatus: "pending",
           chart: await chartSeries({ ownerId: me.id }),
         },
       });

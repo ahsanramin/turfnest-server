@@ -10,6 +10,14 @@ import { ensureBookingReference } from "./bookings";
 
 const router = Router();
 
+/** TurfNest money rules: every owner owes a ৳100,000 platform/onboarding
+ *  fee (pending until a real paid record exists — never faked), and the
+ *  admin takes 10% commission on every paid booking; owner nets 90%. */
+export const OWNER_PLATFORM_FEE_BDT = 100_000;
+export const ADMIN_COMMISSION_RATE = 0.10;
+export const commissionOf = (amount: number) => Math.round(amount * ADMIN_COMMISSION_RATE);
+export const ownerNetOf = (amount: number) => amount - commissionOf(amount);
+
 function stripeClient(): Stripe {
   if (!config.stripeSecretKey) {
     throw new HttpError(503, "Payments are not configured. Set STRIPE_SECRET_KEY (test key).");
@@ -199,6 +207,8 @@ async function enrichPayments(rows: PaymentDoc[]) {
       reference: booking?.reference,
       bookingDate: booking?.bookingDate,
       startTime: booking?.startTime,
+      commission: p.status === "paid" ? commissionOf(p.amount) : 0,
+      ownerNet: p.status === "paid" ? ownerNetOf(p.amount) : 0,
     };
   });
 }
@@ -210,7 +220,26 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
     payments.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
     payments.countDocuments(filter),
   ]);
-  return { data: await enrichPayments(rows), total, page, totalPages: Math.max(1, Math.ceil(total / limit)) };
+  const paidAgg = await payments.aggregate<{ total: number; count: number }>([
+    { $match: { ...filter, status: "paid" } },
+    { $group: { _id: null, total: { $sum: "$amount" }, count: { $sum: 1 } } },
+  ]).toArray();
+  const paidTotal = paidAgg[0]?.total ?? 0;
+  const users = await col<UserDoc>("users");
+  const ownerCount = await users.countDocuments({ role: "owner" });
+  return {
+    data: await enrichPayments(rows), total, page,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
+    summary: {
+      paidTotal, paidCount: paidAgg[0]?.count ?? 0,
+      adminCommission: commissionOf(paidTotal),
+      ownerNet: ownerNetOf(paidTotal),
+      ownerPlatformFeePerOwner: OWNER_PLATFORM_FEE_BDT,
+      ownerCount,
+      ownerFeesDue: ownerCount * OWNER_PLATFORM_FEE_BDT,
+      ownerFeeStatus: "pending",
+    },
+  };
 }
 
 // GET /api/payments/mine — player

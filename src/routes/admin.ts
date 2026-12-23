@@ -140,6 +140,11 @@ export async function globalStats() {
     totalUsers, players, owners, totalTurfs, approvedTurfs, pendingTurfs,
     totalBookings,
     totalRevenue: revenueAgg[0]?.total ?? 0,
+    adminCommission: Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
+    ownerNet: (revenueAgg[0]?.total ?? 0) - Math.round((revenueAgg[0]?.total ?? 0) * 0.10),
+    ownerPlatformFeePerOwner: 100_000,
+    ownerFeesDue: owners * 100_000,
+    ownerFeeStatus: "pending",
     bookingsByStatus: Object.fromEntries(byStatus.map((s) => [s._id, s.count])),
     chart: await chartSeries({}),
   };
