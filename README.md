@@ -1,161 +1,249 @@
-<h1 align="center">
-  <img src="https://turfnest-server.vercel.app/turfnest-logo.webp" alt="TurfNest — Book. Play. Repeat." width="280" align="middle" />
-  TurfNest
-</h1>
+<div align="center">
 
-## 🏟️ TurfNest Server
+<img src="https://turfnest-client.vercel.app/turfnest-logo.webp" alt="TurfNest logo" width="220" />
 
-> **Book. Play. Repeat.** — the API behind TurfNest, a turf booking platform for Bangladesh.
-> Players discover and book turfs, owners manage grounds and bookings, admins keep the marketplace clean.
+# TurfNest Server
 
-**Stack:** Express · TypeScript (strict, zero JS app files) · MongoDB native driver · JWT · bcrypt · Zod · Stripe (sandbox) · Helmet · CORS allow-list
+### 🏟️ Book. Play. Repeat. — the API behind TurfNest
 
-🌐 **Live server:** https://turfnest-server.vercel.app ·
-**Live client:** https://turfnest-client.vercel.app ·
-**Client repo:** https://github.com/ahsanramin/turfnest-client
+**Express + TypeScript + MongoDB** REST API for a premium turf & court booking platform for Bangladesh: players book and pay, owners list grounds, the admin approves, unpublishes and watches every taka.
 
-Landing + API reference served at `/` and `/docs` · Health at `/health`
+<br />
+
+[![Live Server](https://img.shields.io/badge/🖥️_Live_Server-turfnest--server.vercel.app-0f766e?style=for-the-badge)](https://turfnest-server.vercel.app)
+[![Live Client](https://img.shields.io/badge/🌐_Live_Client-turfnest--client.vercel.app-16a34a?style=for-the-badge)](https://turfnest-client.vercel.app)
+[![Client Repo](https://img.shields.io/badge/📦_Client_Repo-turfnest--client-111827?style=for-the-badge&logo=github)](https://github.com/ahsanramin/turfnest-client)
+
+![Express](https://img.shields.io/badge/Express-4-000000?style=flat-square&logo=express)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6?style=flat-square&logo=typescript)
+![MongoDB](https://img.shields.io/badge/MongoDB-Native_Driver-47a248?style=flat-square&logo=mongodb)
+![JWT](https://img.shields.io/badge/Auth-JWT_+_Google_OAuth-ff9800?style=flat-square&logo=jsonwebtokens)
+![Stripe](https://img.shields.io/badge/Stripe-Sandbox_No_Webhook-635bff?style=flat-square&logo=stripe)
+![Zod](https://img.shields.io/badge/Validation-Zod-3e67b1?style=flat-square)
+![Vercel](https://img.shields.io/badge/Deployed_on-Vercel-000000?style=flat-square&logo=vercel)
+
+</div>
 
 ---
 
-## 🚀 Quick start
+> Built by **Ahsan Labib Ramin** for the Programming Hero **Web Instructor Trainee (Mentor Track) Task Assessment**.
+
+## 🚀 Live links
+
+| Surface | Link |
+| --- | --- |
+| 🖥️ Server API (this repo) | https://turfnest-server.vercel.app |
+| 📚 API docs | https://turfnest-server.vercel.app/docs |
+| ❤️ Health check | https://turfnest-server.vercel.app/health |
+| 🌐 Client | https://turfnest-client.vercel.app |
+| 📦 Client repository | https://github.com/ahsanramin/turfnest-client |
+
+## ✨ Highlights
+
+- **Per-turf publish fee gate** — every turf carries its own **৳100,000** fee; unpaid turfs are hidden from public listing/detail/booking and cannot be approved
+- **Manual admin approval + unpublish anytime** — admin approves from Turf approvals and can unpublish/republish any turf at any moment
+- **Stripe sandbox, server-verified** — PaymentIntent created and verified on the server, **no webhook**, hosted checkout disabled (`410`)
+- **10% / 90% split** — admin commission and owner net computed from real paid bookings
+- **Role middleware** — `verifyToken` re-reads the user from MongoDB on every request, so blocks and role changes apply immediately
+- **Honest data** — no fake/seed turfs; listings exist only after a real owner adds one, pays its fee, and an admin approves it
+- **Lazy MongoDB connection** — `/health` always answers (`ok` / `degraded`), cheap serverless cold starts
+- **Notifications** — bookings, payments, turf submissions/approvals, fee payments, reviews
+
+## 💰 Money rules
+
+| Rule | Detail |
+| --- | --- |
+| **Publish fee** | **৳100,000 per turf** — *age taka, pore publish*. Each turf's own fee must be paid before it can be approved or shown publicly |
+| **Approval** | After payment, admin **manually approves**; admin may **unpublish any turf at any moment** (republish still requires fee paid) |
+| **Booking commission** | Admin **10%**, owner **90%** net per paid booking |
+| **Verification** | Server retrieves the PaymentIntent from Stripe and checks amount/currency/status before marking anything paid — idempotent, no webhook |
+
+## 👥 Roles & permissions
+
+| Capability | Public | Player | Owner | Admin |
+| --- | :---: | :---: | :---: | :---: |
+| Browse approved turfs, availability, reviews | ✅ | ✅ | ✅ | ✅ |
+| Register / login / Google sign-in | ✅ | — | — | — |
+| Create booking, pay, review completed booking | — | ✅ | — | — |
+| Cancel own booking | — | ✅ | — | ✅ |
+| Create turf (→ pending), edit/delete own | — | — | ✅ | ✅ |
+| Pay per-turf publish fee | — | — | ✅ | — |
+| Approve/reject/complete bookings on own turf | — | — | ✅ | ✅ |
+| Approve / reject / unpublish / republish turfs | — | — | — | ✅ |
+| Manage users: role, block, **delete** | — | — | — | ✅ |
+| All bookings, payments ledger, platform income | — | — | own | ✅ |
+| Upload images (ImgBB via API) | — | — | ✅ | ✅ |
+| Own notifications & role-aware stats | — | ✅ | ✅ | ✅ |
+
+## 📚 API reference
+
+Base URL: `https://turfnest-server.vercel.app` · Auth: `Authorization: Bearer <JWT>`
+
+### Health & docs
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` | Public | DB connection status |
+| GET | `/` · `/docs` | Public | Landing + API reference |
+
+### Auth — `/api/auth`
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/register` | Public | Register as player/owner (never admin) |
+| POST | `/login` | Public | Email/password → JWT |
+| POST | `/google` | Public | Exchange Google code server-side → JWT |
+| GET | `/me` | Signed-in | Current profile |
+| PATCH | `/me` | Signed-in | Update profile |
+
+### Turfs — `/api/turfs`
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/` | Public | Search/filter/sort/paginate approved, fee-paid turfs |
+| GET | `/:id` | Public | Turf detail (slug or ID) |
+| GET | `/:id/availability?date=` | Public | Booked slots for a date |
+| GET | `/:id/reviews` | Public | Turf reviews |
+| POST | `/` | Owner | Create turf (starts pending) |
+| PATCH | `/:id` | Owner/Admin | Edit turf |
+| DELETE | `/:id` | Owner/Admin | Delete turf |
+
+### Bookings — `/api/bookings`
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/` | Player | Create booking (1–3h, 30-day window, no double-booking) |
+| GET | `/mine` | Player | My bookings |
+| GET | `/owner` | Owner | Requests on my turfs |
+| GET | `/:id` | Owner of booking | Booking detail |
+| GET | `/` | Admin | All bookings |
+| PATCH | `/:id/status` | Owner/Admin | Approve / reject / complete / cancel |
+| DELETE | `/:id` | Player/Admin | Cancel booking (24h rule) |
+
+### Payments — `/api/payments`
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/payment-intent` | Player | Create Stripe PaymentIntent for a booking |
+| POST | `/verify-intent` | Player | Server-verify intent → mark paid |
+| GET | `/turf-fee/:turfId` | Owner | One turf's publish-fee status |
+| POST | `/turf-fee/payment-intent` | Owner | Pay a turf's ৳100,000 fee |
+| POST | `/turf-fee/verify-intent` | Owner | Server-verify fee payment |
+| POST | `/checkout` | — | **410** — hosted checkout disabled by design |
+| GET | `/mine` | Player | My payments |
+| GET | `/owner` | Owner | Earnings (90% net) |
+| GET | `/` | Admin | Full payments ledger |
+
+### Reviews, notifications, stats, upload
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/reviews` | Player | Review a completed booking (once) |
+| GET | `/api/reviews?turfId=` | Public | Reviews for a turf |
+| GET | `/api/notifications` | Signed-in | My notifications |
+| PATCH | `/api/notifications/:id/read` | Signed-in | Mark one read |
+| PATCH | `/api/notifications/read-all` | Signed-in | Mark all read |
+| GET | `/api/stats/public` | Public | Homepage counters |
+| GET | `/api/stats/me` | Signed-in | Role-aware dashboard stats + charts |
+| POST | `/api/upload` | Owner/Admin | Image upload → ImgBB |
+
+### Admin — `/api/admin`
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/users` | Admin | All users |
+| PATCH | `/users/:id` | Admin | Change role / block-unblock |
+| DELETE | `/users/:id` | Admin | Delete user (cascade; self/last-admin protected) |
+| GET | `/turfs?status=` | Admin | Turfs by status (pending/approved/rejected/unpublished) |
+| PATCH | `/turfs/:id` | Admin | Approve / reject / feature (fee gate enforced) |
+| PATCH | `/turfs/:id/publish` | Admin | Unpublish / republish anytime |
+| GET | `/stats` | Admin | Platform stats, fees collected/due, commission |
+
+## 🔐 Demo accounts
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Player | `player01@turfnest.demo` | `Player@123` |
+| Owner | `owner01@turfnest.demo` | `Owner@123` |
+
+> There is **no demo admin** — the real admin is seeded from `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD` env names only. Nobody can self-register as admin.
+
+## 🧰 Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Runtime | Node.js ≥ 18 · Express 4 |
+| Language | TypeScript (strict) — zero JS app files |
+| Database | MongoDB (native driver) |
+| Auth | JWT · bcrypt · Google OAuth (server-side exchange) |
+| Payments | Stripe sandbox PaymentIntents (no webhook) |
+| Validation | Zod |
+| Security | Helmet · CORS allow-list · role middleware |
+| Uploads | Multer → ImgBB |
+| Hosting | Vercel (serverless) |
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    C[Next.js Client] -->|REST + JWT| API[Express API<br/>turfnest-server]
+    API --> MW[verifyToken → role middleware]
+    MW --> R[Routes: auth · turfs · bookings<br/>payments · reviews · admin · stats]
+    R --> DB[(MongoDB)]
+    R -->|Create + verify PaymentIntent| ST[Stripe]
+    R --> IMG[ImgBB]
+    R --> G[Google OAuth]
+    R --> N[Notifications]
+```
+
+**Booking flow:** player books → slot held → embedded card form on client → server creates PaymentIntent → server verifies with Stripe → booking paid (`TRF-XXXXXX`) → owner approves → completed → review.
+
+**Publish flow:** owner creates turf (pending) → pays that turf's ৳100,000 fee → server verifies → admin manually approves → turf public. Admin can unpublish at any moment.
+
+## ⚙️ Local setup
 
 ```bash
 npm install
-cp .env.example .env   # fill in MONGODB_URI + JWT_SECRET at minimum
+cp .env.example .env   # fill in the names below
 npm run dev            # tsx watch (development)
 npm run build          # tsc -> dist/
 npm start              # node dist/index.js
+npm run typecheck      # tsc --noEmit
 ```
 
-The server boots even without a database: the MongoDB connection is **lazy**
-(opened on the first data request, test accounts seeded on first use), so
-`/health` always answers — `ok` when connected, `degraded` with the reason
-when not. This keeps serverless cold starts cheap and misconfiguration
-diagnosable instead of crash-looping.
+### Environment variables (names only)
 
-## 🔑 Demo accounts (auto-seeded when the DB is empty)
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | Server port |
+| `NODE_ENV` | `development` / `production` |
+| `CLIENT_URL` | Allowed client origin(s) for CORS + OAuth redirect |
+| `MONGODB_URI` | MongoDB connection string |
+| `JWT_SECRET` | JWT signing secret |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth (server-side exchange) |
+| `STRIPE_SECRET_KEY` | Stripe secret key (sandbox) |
+| `IMGBB_API_KEY` | ImgBB upload key |
+| `ADMIN_NAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Real admin seed |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Optional email |
 
-| Role   | Email                  | Password    |
-| ------ | ---------------------- | ----------- |
-| Player | `player@turfnest.demo` | `Player@123` |
-| Owner  | `owner@turfnest.demo`  | `Owner@123`  |
+> Never commit real values. Secrets live only in local `.env` and Vercel Environment Variables.
 
-No fake turfs are seeded. Previously seeded demo turfs and their bookings,
-payments and reviews are removed automatically on startup. Real listings appear
-only after an owner creates one and an admin approves it.
-There is no demo admin account. A real admin can be seeded via `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD`.
+## 📁 Project structure
 
-## 🔐 Authentication & token storage
+```text
+src/
+├── app.ts          # Express app, CORS, route mounting
+├── index.ts        # Entry (local + serverless)
+├── config.ts       # Env config
+├── db.ts           # Lazy MongoDB connection
+├── seed.ts         # Demo player/owner + real admin seed
+├── middleware/     # verifyToken, role guards, error handling
+└── routes/         # auth, turfs, bookings, payments, reviews,
+                    # notifications, admin, stats, upload
+```
 
-- **Email/password:** passwords hashed with bcrypt; register accepts only
-  `player | owner` — nobody can self-register as admin.
-- **Google OAuth:** the client sends Google's authorization `code` to
-  `POST /api/auth/google`; the exchange happens **server-side** with the
-  client secret (redirect URI `{CLIENT_URL}/auth/google/callback`), the
-  verified profile is upserted, and our own JWT is issued. New Google users
-  start as players.
-- **Token:** a JWT (`sub`, `email`, `role`, 7-day expiry) returned as
-  `{ token, user }`. The client stores it (e.g. `localStorage`) and sends
-  `Authorization: Bearer <token>`. Because a browser-stored token is
-  readable by page scripts, the token is deliberately **not** trusted for
-  authorization decisions: `verifyToken` re-reads the user from MongoDB on
-  every request, so role changes and **admin blocks take effect
-  immediately**, even for already-issued tokens. (If the client later moves
-  to httpOnly cookies, only the transport changes — the middleware stays.)
+## 👨‍💻 Author
 
-## 🛡️ Permission matrix
+**Ahsan Labib Ramin** — Full-stack web developer
+[GitHub](https://github.com/ahsanramin) · [LinkedIn](https://linkedin.com/in/ahsan-labib-ramin) · [Portfolio](https://ahsans-labib-ramin-portfolio.vercel.app)
 
-| Capability                                   | Public | Player | Owner | Admin |
-| -------------------------------------------- | :----: | :----: | :---: | :---: |
-| Browse / search approved turfs, availability |   ✅   |   ✅   |  ✅   |  ✅   |
-| Register / login / Google sign-in            |   ✅   |   —    |   —   |   —   |
-| Create booking, pay, review completed booking|        |   ✅   |       |       |
-| Cancel own booking                           |        |   ✅   |       |  ✅   |
-| Create turf (→ pending), edit/delete own     |        |        |  ✅   |  ✅   |
-| Approve/reject/complete bookings on own turf |        |        |  ✅   |  ✅   |
-| Approve/reject turfs, feature turfs          |        |        |       |  ✅   |
-| Manage users (role, block/unblock)           |        |        |       |  ✅   |
-| View all bookings / payments, global stats   |        |        |       |  ✅   |
-| Upload images (ImgBB)                        |        |        |  ✅   |  ✅   |
-| Own notifications, role-aware stats          |        |   ✅   |  ✅   |  ✅   |
+<div align="center">
 
-Middleware: `verifyToken` → `verifyPlayer` / `verifyOwner` / `verifyAdmin`
-(+ ownership checks inside handlers, e.g. an owner can only touch their own
-turfs/bookings; a player only their own bookings/payments).
+<img src="https://turfnest-client.vercel.app/turfnest-logo.webp" alt="TurfNest logo" width="120" />
 
-## 📚 API overview
+**TurfNest — Book. Play. Repeat.** 🏟️
 
-| Area | Endpoints |
-| ---- | --------- |
-| Health | `GET /health` |
-| Turfs | `GET /api/turfs?search&sport&area&minPrice&maxPrice&indoorOutdoor&surface&sort&page&limit` → `{ data, total, page, totalPages }` · `GET /api/turfs/:id` · `GET /api/turfs/:id/availability?date=` · `GET /api/turfs/:id/reviews` · `POST /api/turfs` (owner, pending) · `GET /api/turfs/mine` · `PATCH/DELETE /api/turfs/:id` |
-| Auth | `POST /api/auth/register` · `POST /api/auth/login` · `POST /api/auth/google {code}` · `GET/PATCH /api/auth/me` |
-| Bookings | `POST /api/bookings` · `GET /api/bookings/mine` · `GET /api/bookings/owner` · `GET /api/bookings` (admin) · `PATCH /api/bookings/:id/status` · `DELETE /api/bookings/:id` |
-| Payments | `POST /api/payments/checkout {bookingId}` · `POST /api/payments/verify {sessionId}` · `GET /api/payments/mine` · `GET /api/payments/owner` · `GET /api/payments` (admin) |
-| Reviews | `POST /api/reviews` (completed booking, once) · `GET /api/reviews?turfId=` |
-| Notifications | `GET /api/notifications` · `PATCH /api/notifications/:id/read` · `PATCH /api/notifications/read-all` |
-| Admin | `GET /api/admin/users` · `PATCH /api/admin/users/:id {role,isBlocked}` · `GET /api/admin/turfs?status=` · `GET /api/admin/stats` |
-| Stats | `GET /api/stats/public` · `GET /api/stats/me` (role-aware, 7-day chart series) |
-| Upload | `POST /api/upload` (multipart `image`, owner/admin → ImgBB) |
-
-Collections: `users`, `turfs`, `bookings`, `payments`, `reviews`, `notifications`.
-
-## 🧠 Design decisions
-
-1. **No double-booking, with a payment hold.** A new booking is `pending` +
-   `unpaid` and holds its slot for **15 minutes**. Overlap is checked against
-   approved bookings, paid pending bookings, and unpaid pending bookings
-   whose hold is still live — so a player can pay without losing the slot,
-   and an abandoned checkout releases it automatically. No cron job needed:
-   expiry is evaluated in the overlap query itself. Booking rules are also
-   enforced server-side: **1–3 hours** per booking, at most **30 days**
-   ahead, no past slots, and **no cancellation within 24 hours** of the slot
-   (admin excepted). Once a booking is **paid or approved** the server issues
-   a human reference like `TRF-8K2QX4`, shown in every dashboard.
-2. **Server-computed money.** Booking `amount = pricePerHour × durationHours`
-   is calculated on the server; any client-sent amount is ignored.
-3. **Stripe sandbox without webhooks.** `POST /payments/checkout` creates a
-   Checkout Session (metadata carries `bookingId`); Stripe redirects to
-   `CLIENT_URL/payment/success?session_id=…`; the client then calls
-   `POST /payments/verify`, which **retrieves the session from Stripe**,
-   checks `payment_status`, metadata ownership and the exact amount, and
-   only then marks the booking paid. A forged success URL pays nothing.
-   Verification is **idempotent** — a unique index on
-   `payments.transactionId` (the session id) guarantees one payment record
-   per session, even under concurrent verify calls. Booking amounts are BDT;
-   the sandbox session charges USD cents equal to the BDT amount
-   (৳1500 → $15.00) to avoid currency-support surprises, with the BDT figure
-   kept as the source of truth and verified server-side.
-4. **Approval-gated marketplace.** Owner-created turfs start as `pending`
-   and are invisible publicly until an admin approves them; only admins can
-   change turf status or feature a turf.
-5. **Reviews you can trust.** Only a **completed** booking can be reviewed,
-   exactly once (unique index on `reviews.bookingId`); the turf's rating is
-   recomputed from all reviews after each insert.
-6. **Graceful degradation.** Missing `STRIPE_SECRET_KEY` (embedded Elements: client also needs `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` in turfnest-client; endpoints `POST /payments/payment-intent` + `POST /payments/verify-intent`, no hosted-checkout redirect — POST /payments/checkout returns 410) / `IMGBB_API_KEY` /
-   Google credentials return clear `503`s instead of crashing; missing
-   `MONGODB_URI` still serves the landing page and a degraded `/health`.
-7. **Validation everywhere.** Zod schemas on every write endpoint, Helmet
-   headers, and a CORS allow-list from `CLIENT_URL` (comma-separated; the
-   first origin is used for OAuth/Stripe return URLs).
-
-## ⚙️ Environment variables
-
-See [`.env.example`](.env.example): `PORT`, `NODE_ENV`, `CLIENT_URL`,
-`JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `MONGODB_URI`,
-`STRIPE_SECRET_KEY`, `IMGBB_API_KEY`, `ADMIN_NAME`, `ADMIN_EMAIL`,
-`ADMIN_PASSWORD`, optional `SMTP_HOST/PORT/USER/PASS/FROM`.
-
-## ☁️ Deployment
-
-`vercel.json` deploys `src/index.ts` as a serverless function (the app is
-exported; `listen()` only runs outside Vercel). Set the env vars in the
-hosting dashboard — never commit real secrets.
-
-
-## Money rules
-
-- **Each turf has its own ৳100,000 publish fee** (`purpose=turf_fee`, embedded Stripe Elements on `/payment/owner-fee?turfId=…`, server-verified, no webhook). **No turf is published until that turf's fee is paid** — it stays pending/hidden, admin approval is blocked (403). Legacy per-owner `owner_fee` payments were credited to one turf of that owner; every other turf paid its own fee (30 turfs = ৳3,000,000). After the fee is paid, the admin manually approves the turf from **Dashboard → Turf approvals** to publish it, and can **unpublish any published turf at any moment** from the same page (`PATCH /api/admin/turfs/:id/publish`); unpublished turfs are hidden from public listing, detail and booking, the owner is notified, and the admin can publish them again later. Admin income = 10% booking commission + per-turf fees collected/due.
-- On every **paid booking**, the admin takes **10% commission** and the owner nets **90%**, calculated only from real paid bookings.
-- Players first review the booking on TurfNest's own premium payment page (`/payment/[bookingId]`); only the final card step opens Stripe's secure sandbox checkout, and the server verifies payment afterwards (no webhook).
+</div>
