@@ -26,6 +26,10 @@ const ENDPOINTS: Array<[string, string, string]> = [
   ["GET", "/api/admin/turfs?status=pending", "Admin turf approval queue"],
   ["GET", "/api/admin/stats · /api/stats/me", "Dashboard stats + 7-day chart series"],
   ["POST", "/api/upload", "Owner/admin image upload (ImgBB)"],
+  ["DELETE", "/api/admin/users/:id", "Admin deletes a user (cascade; ledger kept)"],
+  ["PATCH", "/api/admin/turfs/:id/publish", "Admin publish / unpublish a turf any time"],
+  ["GET", "/api/payments/turf-fee/:turfId", "Per-turf ৳100,000 publish-fee status"],
+  ["POST", "/api/payments/turf-fee/payment-intent · /verify-intent", "Owner pays turf publish fee (embedded card, server-verified)"],
 ];
 
 export function landingHtml(): string {
@@ -70,6 +74,7 @@ export function landingHtml(): string {
   tr:last-child td{border-bottom:none} code{color:#a7f3d0;word-break:break-all}
   .m{font-weight:700;color:#34d399;white-space:nowrap;font-size:12px;letter-spacing:.04em}
   footer{text-align:center;color:#7ba58b;padding:36px 24px;font-size:14px}
+  .hero{perspective:1200px;overflow:hidden;position:relative}.hero:before{content:"";position:absolute;inset:auto -10% -55% -10%;height:70%;background:repeating-linear-gradient(90deg,rgba(183,243,74,.16) 0 2px,transparent 2px 90px),linear-gradient(180deg,transparent,rgba(16,185,129,.28));transform:rotateX(62deg);transform-origin:bottom;pointer-events:none}.brand,.badge,h1,.sub,.cta{position:relative;z-index:1}.logo{transform:rotateY(-7deg) rotateX(4deg);transition:.45s}.logo:hover{transform:rotateY(0) rotateX(0) translateY(-6px) scale(1.03)}.card,.stat{transform-style:preserve-3d;transition:.4s;box-shadow:0 24px 50px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.12)}.card:hover,.stat:hover{transform:translateY(-8px) rotateX(5deg) rotateY(-4deg);border-color:rgba(183,243,74,.55);box-shadow:0 38px 80px rgba(0,0,0,.4),0 0 0 1px rgba(183,243,74,.15),0 18px 50px rgba(16,185,129,.22)}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:28px 0 4px}.stat{background:linear-gradient(145deg,rgba(16,185,129,.22),rgba(255,255,255,.04));border:1px solid rgba(183,243,74,.28);border-radius:18px;padding:22px;text-align:center}.stat b{display:block;font-size:38px;color:#b7f34a}.stat span{color:#a7c9b4;font-size:13px;letter-spacing:.08em;text-transform:uppercase}table{box-shadow:0 30px 70px rgba(0,0,0,.3)}tr{transition:.25s}tr:hover{background:rgba(16,185,129,.1)}.cta a{transition:.3s;box-shadow:0 14px 30px rgba(0,0,0,.3)}.cta a:hover{transform:translateY(-3px)}@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
   @media(max-width:640px){td:nth-child(3){display:none}}
 </style></head><body>
 <section class="hero">
@@ -84,6 +89,7 @@ export function landingHtml(): string {
   <a class="ghost" href="/api/stats/public">Public stats</a></div>
 </section>
 <main class="wrap">
+  <div class="stats" id="stats"><div class="stat"><b id="s-turfs">—</b><span>Published turfs</span></div><div class="stat"><b id="s-bookings">—</b><span>Bookings</span></div><div class="stat"><b id="s-users">—</b><span>Users</span></div><div class="stat"><b id="s-health">…</b><span>API health</span></div></div>
   <div class="cards">
     <div class="card"><h3>JWT + Google OAuth</h3><p>Email/password (bcrypt) and server-side Google code exchange. Role and blocked status are re-read from the DB on every request.</p></div>
     <div class="card"><h3>No double-booking</h3><p>Overlap checks against approved, paid and live-hold bookings. Unpaid holds release the slot after 15 minutes.</p></div>
@@ -94,8 +100,14 @@ export function landingHtml(): string {
   <table>${rows}</table>
   <h2>Demo accounts</h2>
   <table>
+    <tr><td><span class="m">PLAYER</span></td><td><code>player01@turfnest.demo</code></td><td>Password: <code>Player@123</code></td></tr>
+    <tr><td><span class="m">OWNER</span></td><td><code>owner01@turfnest.demo</code></td><td>Password: <code>Owner@123</code></td></tr>
+    <tr><td><span class="m">ADMIN</span></td><td><code>admin@turfnest.demo</code></td><td>Password: <code>Admin@123</code></td></tr>
   </table>
 </main>
 <footer><div class="footer-brand"><img src="/turfnest-logo.webp" alt="TurfNest" width="1000" height="652"/><span class="footer-name">Turf<span>Nest</span><span class="footer-tag">Book · Play · Repeat</span></span></div>TurfNest Server · Express + TypeScript + MongoDB · JWT auth · Stripe sandbox</footer>
-</body></html>`;
+<script>
+fetch('/api/stats/public').then(r=>r.json()).then(d=>{var x=d.data||d;var set=function(id,v){if(v!==undefined&&v!==null)document.getElementById(id).textContent=v};set('s-turfs',x.totalTurfs??x.turfs);set('s-bookings',x.totalBookings??x.bookings);set('s-users',(x.totalPlayers||0)+(x.totalOwners||0)||x.totalUsers)}).catch(function(){});
+fetch('/health').then(r=>r.json()).then(d=>{document.getElementById('s-health').textContent=d.status==='ok'?'● Live':'Degraded'}).catch(function(){document.getElementById('s-health').textContent='Offline'});
+</script></body></html>`;
 }
