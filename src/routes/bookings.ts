@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { col, notify } from "../db";
+import { col, notify, notifyAdmins } from "../db";
 import { verifyAdmin, verifyOwner, verifyPlayer, verifyToken } from "../middleware/auth";
 import type { BookingDoc, BookingStatus, TurfDoc, UserDoc } from "../types";
 import {
@@ -170,6 +170,9 @@ router.post(
       "booking",
       "/dashboard/owner/bookings",
     );
+    await notifyAdmins("New booking",
+      `${req.user!.name} booked ${turf.name} on ${body.bookingDate} at ${body.startTime} (৳${doc.amount}).`,
+      "booking", "/dashboard/admin/bookings", `booking-created:${doc._id}`);
     const [enriched] = await enrich([doc]);
     res.status(201).json({ success: true, data: enriched });
   }),
@@ -275,6 +278,11 @@ router.patch(
       "booking",
       isPlayer ? "/dashboard/owner/bookings" : "/dashboard/player/bookings",
     );
+    if (!isAdmin) {
+      await notifyAdmins(`Booking ${status}`,
+        `Booking on ${booking.bookingDate} at ${booking.startTime} is now ${status}.`,
+        "booking", "/dashboard/admin/bookings", `booking-status:${booking._id}:${status}:${updated?.updatedAt?.getTime()}`);
+    }
     res.json({ success: true, data: enriched });
   }),
 );

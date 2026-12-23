@@ -112,6 +112,7 @@ export interface NotificationDoc {
   message: string;
   type: string;
   link?: string;
+  dedupeKey?: string; // admin event backfill/live de-duplication
   isRead: boolean;
   createdAt: Date;
 }

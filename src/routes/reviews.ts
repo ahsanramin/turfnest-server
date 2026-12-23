@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { col, notify } from "../db";
+import { col, notify, notifyAdmins } from "../db";
 import { verifyPlayer, verifyToken } from "../middleware/auth";
 import type { BookingDoc, ReviewDoc, TurfDoc } from "../types";
 import { asyncHandler, HttpError, pagination, parseObjectId, withId } from "../utils";
@@ -74,6 +74,10 @@ router.post(
     );
     await notify(booking.ownerId, "New review",
       `${req.user!.name} rated your turf ${body.rating}/5.`, "review");
+    const reviewedTurf = await turfs.findOne({ _id: parseObjectId(booking.turfId) });
+    await notifyAdmins("New review",
+      `${req.user!.name} rated ${reviewedTurf?.name || "a turf"} ${body.rating}/5.`,
+      "review", "/dashboard/admin/notifications", `review-created:${doc._id}`);
 
     res.status(201).json({ success: true, data: withId(doc) });
   }),

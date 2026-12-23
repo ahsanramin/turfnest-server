@@ -2,7 +2,7 @@ import { Router } from "express";
 import Stripe from "stripe";
 import { z } from "zod";
 import { config } from "../config";
-import { col, notify } from "../db";
+import { col, notify, notifyAdmins } from "../db";
 import { verifyAdmin, verifyOwner, verifyPlayer, verifyToken } from "../middleware/auth";
 import type { BookingDoc, PaymentDoc, TurfDoc, UserDoc } from "../types";
 import { asyncHandler, HttpError, pagination, parseObjectId, withId } from "../utils";
@@ -151,6 +151,9 @@ async function finalizePayment(opts: {
   await notify(opts.playerId, "Payment successful",
     `Your booking on ${opts.booking.bookingDate} at ${opts.booking.startTime} is paid. Awaiting owner approval.`,
     "payment", "/dashboard/player/bookings");
+  await notifyAdmins("Booking payment paid",
+    `৳${opts.booking.amount} paid for booking on ${opts.booking.bookingDate} at ${opts.booking.startTime}. Admin commission ৳${commissionOf(opts.booking.amount)}.`,
+    "payment", "/dashboard/admin/payments", `payment-paid:${opts.transactionId}`);
   return { alreadyVerified: false, payment: withId(payment), booking: updated && withId(updated) };
 }
 
@@ -288,11 +291,9 @@ router.post("/owner-fee/verify-intent", verifyToken, verifyOwner, asyncHandler(a
   await notify(req.user!.id, "Platform fee paid",
     "Your ৳100,000 TurfNest platform fee is paid. Your turfs can now be published after admin approval.",
     "payment", "/dashboard/owner/income");
-  const admins = await users.find({ role: "admin" }).toArray();
-  for (const a of admins) {
-    await notify(String(a._id), "Owner platform fee received",
-      `${req.user!.name} paid the ৳100,000 platform fee.`, "payment", "/dashboard/admin/income");
-  }
+  await notifyAdmins("Owner platform fee received",
+    `${req.user!.name} paid the ৳100,000 platform fee.`, "payment",
+    "/dashboard/admin/income", `owner-fee-paid:${intent.id}`);
   res.json({ success: true, alreadyVerified: false, payment: withId(payment),
     data: await ownerPlatformFee(req.user!.id) });
 }));
@@ -392,6 +393,9 @@ router.post(
     await notify(req.user!.id, "Payment successful",
       `Your booking on ${booking.bookingDate} at ${booking.startTime} is paid. Awaiting owner approval.`,
       "payment", "/dashboard/player/bookings");
+    await notifyAdmins("Booking payment paid",
+      `৳${booking.amount} paid for booking on ${booking.bookingDate} at ${booking.startTime}. Admin commission ৳${commissionOf(booking.amount)}.`,
+      "payment", "/dashboard/admin/payments", `payment-paid:${session.id}`);
 
     res.json({ success: true, payment: withId(payment), booking: updated && withId(updated) });
   }),

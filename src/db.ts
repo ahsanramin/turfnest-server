@@ -92,13 +92,31 @@ export async function notify(
   message: string,
   type = "info",
   link?: string,
+  dedupeKey?: string,
 ): Promise<void> {
   try {
     const notifications = await col("notifications");
+    if (dedupeKey && await notifications.findOne({ userId, dedupeKey })) return;
     await notifications.insertOne({
-      userId, title, message, type, link, isRead: false, createdAt: new Date(),
+      userId, title, message, type, link, dedupeKey, isRead: false, createdAt: new Date(),
     });
   } catch (err) {
     console.error("[notify] failed:", (err as Error).message);
+  }
+}
+
+/** Notify every admin (booking/payment/turf/fee/review events). */
+export async function notifyAdmins(
+  title: string, message: string, type = "info", link?: string, dedupeKey?: string,
+): Promise<void> {
+  try {
+    const users = await col("users");
+    const admins = await users.find({ role: "admin" }).project({ _id: 1 }).toArray();
+    for (const a of admins) {
+      await notify(String(a._id), title, message, type, link,
+        dedupeKey ? `${dedupeKey}` : undefined);
+    }
+  } catch (err) {
+    console.error("[notifyAdmins] failed:", (err as Error).message);
   }
 }

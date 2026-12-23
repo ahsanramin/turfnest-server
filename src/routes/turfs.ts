@@ -1,7 +1,7 @@
 import { Router, type Request } from "express";
 import type { Filter } from "mongodb";
 import { z } from "zod";
-import { col } from "../db";
+import { col, notify, notifyAdmins } from "../db";
 import { verifyOwner, verifyToken } from "../middleware/auth";
 import type { BookingDoc, TurfDoc } from "../types";
 import { assertOwnerPlatformFeePaid, ownerPlatformFee, paidOwnerIds } from "./payments";
@@ -240,6 +240,9 @@ router.post(
     const turfs = await col<TurfDoc>("turfs");
     const { insertedId } = await turfs.insertOne(doc);
     doc._id = insertedId;
+    await notifyAdmins("New turf submitted",
+      `${req.user!.name} submitted "${name}" (${body.area}). ${fee.paid ? "Platform fee paid — ready for approval." : "Platform fee unpaid — cannot publish yet."}`,
+      "turf", "/dashboard/admin/approvals", `turf-submitted:${doc._id}`);
     res.status(201).json({ success: true, data: publicTurf(doc), platformFee: fee,
       message: fee.paid
         ? "Turf submitted as pending. An admin must approve it before it is published."
@@ -308,6 +311,16 @@ router.patch(
       { $set: set },
       { returnDocument: "after" },
     );
+    if (body.status && body.status !== turf.status) {
+      await notify(turf.ownerId, body.status === "approved" ? "Turf published" : "Turf rejected",
+        body.status === "approved"
+          ? `"${turf.name}" is approved and now live for players.`
+          : `"${turf.name}" was rejected by the admin.`,
+        "turf", "/dashboard/owner/turfs");
+      await notifyAdmins(body.status === "approved" ? "Turf approved" : "Turf rejected",
+        `"${turf.name}" is now ${body.status}.`, "turf",
+        "/dashboard/admin/approvals", `turf-status:${turf._id}:${body.status}:${updated?.updatedAt?.getTime()}`);
+    }
     res.json({ success: true, data: publicTurf(updated!) });
   }),
 );
