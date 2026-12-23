@@ -40,12 +40,11 @@ diagnosable instead of crash-looping.
 | ------ | ---------------------- | ----------- |
 | Player | `player@turfnest.demo` | `Player@123` |
 | Owner  | `owner@turfnest.demo`  | `Owner@123`  |
-| Admin  | `admin@turfnest.demo`  | `Admin@123`  |
 
 No fake turfs are seeded. Previously seeded demo turfs and their bookings,
 payments and reviews are removed automatically on startup. Real listings appear
 only after an owner creates one and an admin approves it.
-An extra real admin can be seeded via `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD`.
+There is no demo admin account. A real admin can be seeded via `ADMIN_NAME / ADMIN_EMAIL / ADMIN_PASSWORD`.
 
 ## 🔐 Authentication & token storage
 
