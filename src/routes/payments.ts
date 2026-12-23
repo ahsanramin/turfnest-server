@@ -22,12 +22,26 @@ export const ADMIN_COMMISSION_RATE = 0.10;
 export const commissionOf = (amount: number) => Math.round(amount * ADMIN_COMMISSION_RATE);
 export const ownerNetOf = (amount: number) => amount - commissionOf(amount);
 
+/** Legacy per-owner fees (turfId="") are credited to that owner's first
+ *  turf (oldest), so owners are never double-charged for that turf. */
+export async function legacyCreditedTurfIds(): Promise<Map<string, PaymentDoc>> {
+  const [payments, turfs] = await Promise.all([col<PaymentDoc>("payments"), col<TurfDoc>("turfs")]);
+  const legacy = await payments.find({ purpose: "owner_fee", status: "paid" }).toArray();
+  const credited = new Map<string, PaymentDoc>();
+  for (const pay of legacy) {
+    if (pay.turfId) continue;
+    const first = await turfs.find({ ownerId: pay.ownerId }).sort({ createdAt: 1 }).limit(1).toArray();
+    if (first[0]) credited.set(String(first[0]._id), pay);
+  }
+  return credited;
+}
+
 /** One turf's publish-fee state, from a real verified payment for that turf. */
 export async function turfPlatformFee(turfId: string) {
   const payments = await col<PaymentDoc>("payments");
   const paid = await payments.findOne({
     purpose: { $in: [...FEE_PURPOSES] }, turfId, status: "paid",
-  });
+  }) || (await legacyCreditedTurfIds()).get(turfId);
   return {
     amount: TURF_PUBLISH_FEE_BDT, turfId,
     paid: !!paid,
@@ -43,8 +57,9 @@ export async function ownerPlatformFee(ownerId: string) {
   const feeRows = await payments.find({
     purpose: { $in: [...FEE_PURPOSES] }, ownerId, status: "paid",
   }).toArray();
-  const paidTurfIds = new Set(feeRows.map((r) => r.turfId).filter(Boolean));
-  const paidTurfCount = mine.filter((x) => paidTurfIds.has(String(x._id))).length;
+  const paidIds = new Set(feeRows.map((r) => r.turfId).filter(Boolean));
+  for (const id of (await legacyCreditedTurfIds()).keys()) paidIds.add(id);
+  const paidTurfCount = mine.filter((x) => paidIds.has(String(x._id))).length;
   const dueTurfCount = mine.length - paidTurfCount;
   return {
     amount: TURF_PUBLISH_FEE_BDT, // per turf
@@ -62,7 +77,8 @@ export async function paidTurfIds(): Promise<string[]> {
   const ids = await payments.distinct("turfId", {
     purpose: { $in: [...FEE_PURPOSES] }, status: "paid",
   });
-  return ids.filter(Boolean);
+  const credited = await legacyCreditedTurfIds();
+  return [...new Set([...ids.filter(Boolean), ...credited.keys()])];
 }
 
 export async function assertTurfFeePaid(turf: TurfDoc) {
@@ -85,6 +101,7 @@ export async function ownerFeeTotals() {
     payments.find({ purpose: { $in: [...FEE_PURPOSES] }, status: "paid" }).toArray(),
   ]);
   const paidTurfIdSet = new Set(feeRows.map((r) => r.turfId).filter(Boolean));
+  for (const id of (await legacyCreditedTurfIds()).keys()) paidTurfIdSet.add(id);
   const collected = feeRows.reduce((s, r) => s + r.amount, 0);
   return {
     ownerCount, totalTurfs,
