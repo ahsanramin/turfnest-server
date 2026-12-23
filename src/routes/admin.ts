@@ -3,7 +3,7 @@ import type { Filter } from "mongodb";
 import { z } from "zod";
 import { col, notify, notifyAdmins } from "../db";
 import { verifyAdmin, verifyToken } from "../middleware/auth";
-import type { BookingDoc, PaymentDoc, TurfDoc, UserDoc } from "../types";
+import type { BookingDoc, NotificationDoc, PaymentDoc, ReviewDoc, TurfDoc, UserDoc } from "../types";
 import {
   asyncHandler, escapeRegex, HttpError, lastDays, pagination,
   parseObjectId, publicTurf, publicUser,
@@ -64,6 +64,55 @@ router.patch(
         `Your TurfNest role is now ${body.role}.`, "account");
     }
     res.json({ success: true, user: publicUser(updated) });
+  }),
+);
+
+
+// DELETE /api/admin/users/:id — admin can delete any user except themselves
+// or the last remaining admin. Cascade: owned turfs, bookings (as player or
+// owner), reviews and notifications are removed; payment ledger rows are kept
+// for accounting. Ratings of turfs the user reviewed are recomputed.
+router.delete(
+  "/users/:id",
+  asyncHandler(async (req, res) => {
+    if (req.params.id === req.user!.id) {
+      throw new HttpError(400, "You cannot delete your own account");
+    }
+    const users = await col<UserDoc>("users");
+    const target = await users.findOne({ _id: parseObjectId(req.params.id) });
+    if (!target) throw new HttpError(404, "User not found");
+    if (target.role === "admin" && (await users.countDocuments({ role: "admin" })) <= 1) {
+      throw new HttpError(400, "Cannot delete the last remaining admin");
+    }
+    const uid = String(target._id);
+    const [turfs, bookings, reviews, notifications] = await Promise.all([
+      col<TurfDoc>("turfs"), col<BookingDoc>("bookings"),
+      col<ReviewDoc>("reviews"), col<NotificationDoc>("notifications"),
+    ]);
+    const ownedTurfs = await turfs.find({ ownerId: uid }).project({ _id: 1 }).toArray();
+    const ownedIds = ownedTurfs.map((t) => String(t._id));
+    const reviewedTurfIds = (await reviews.find({ playerId: uid }).project({ turfId: 1 }).toArray())
+      .map((r) => r.turfId).filter((id) => !ownedIds.includes(id));
+    const [delTurfs, delBookings, delReviews] = await Promise.all([
+      turfs.deleteMany({ ownerId: uid }),
+      bookings.deleteMany({ $or: [{ playerId: uid }, { ownerId: uid }, { turfId: { $in: ownedIds } }] }),
+      reviews.deleteMany({ $or: [{ playerId: uid }, { turfId: { $in: ownedIds } }] }),
+      notifications.deleteMany({ userId: uid }),
+    ]);
+    for (const turfId of [...new Set(reviewedTurfIds)]) {
+      const rows = await reviews.find({ turfId }).toArray();
+      await turfs.updateOne({ _id: parseObjectId(turfId) }, { $set: {
+        reviewCount: rows.length,
+        rating: rows.length ? Math.round((rows.reduce((a, r) => a + r.rating, 0) / rows.length) * 10) / 10 : 0,
+        updatedAt: new Date(),
+      } });
+    }
+    await users.deleteOne({ _id: target._id });
+    await notifyAdmins("User deleted",
+      `${target.name} (${target.email}, ${target.role}) was deleted by an admin.`,
+      "account", "/dashboard/admin/users");
+    res.json({ success: true, message: `${target.name} deleted`,
+      deleted: { turfs: delTurfs.deletedCount, bookings: delBookings.deletedCount, reviews: delReviews.deletedCount } });
   }),
 );
 
