@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { col, notify } from "../db";
 import { verifyAdmin, verifyOwner, verifyPlayer, verifyToken } from "../middleware/auth";
-import type { BookingDoc, PaymentDoc, TurfDoc } from "../types";
+import type { BookingDoc, PaymentDoc, TurfDoc, UserDoc } from "../types";
 import { asyncHandler, HttpError, pagination, parseObjectId, withId } from "../utils";
 import { ensureBookingReference } from "./bookings";
 
@@ -166,6 +166,43 @@ router.post(
   }),
 );
 
+/** Attach payer/owner/turf/booking display fields so dashboards show names, not ids. */
+async function enrichPayments(rows: PaymentDoc[]) {
+  if (!rows.length) return [];
+  const objectIds = (ids: string[]) =>
+    [...new Set(ids)].filter((id) => /^[a-f\d]{24}$/i.test(id)).map((id) => parseObjectId(id));
+  const [users, turfs, bookings] = await Promise.all([
+    col<UserDoc>("users").then((c) =>
+      c.find({ _id: { $in: objectIds(rows.flatMap((p) => [p.playerId, p.ownerId])) } }).toArray()),
+    col<TurfDoc>("turfs").then((c) =>
+      c.find({ _id: { $in: objectIds(rows.map((p) => p.turfId)) } }).toArray()),
+    col<BookingDoc>("bookings").then((c) =>
+      c.find({ _id: { $in: objectIds(rows.map((p) => p.bookingId)) } }).toArray()),
+  ]);
+  const userMap = new Map(users.map((u) => [String(u._id), u]));
+  const turfMap = new Map(turfs.map((t) => [String(t._id), t]));
+  const bookingMap = new Map(bookings.map((b) => [String(b._id), b]));
+  return rows.map((p) => {
+    const payer = userMap.get(p.playerId);
+    const owner = userMap.get(p.ownerId);
+    const booking = bookingMap.get(p.bookingId);
+    return {
+      ...withId(p),
+      payerName: payer?.name,
+      playerName: payer?.name,
+      payerEmail: payer?.email,
+      playerEmail: payer?.email,
+      ownerName: owner?.name,
+      ownerEmail: owner?.email,
+      turfName: turfMap.get(p.turfId)?.name,
+      bookingReference: booking?.reference,
+      reference: booking?.reference,
+      bookingDate: booking?.bookingDate,
+      startTime: booking?.startTime,
+    };
+  });
+}
+
 async function listPayments(filter: Record<string, unknown>, req: Parameters<typeof pagination>[0]) {
   const payments = await col<PaymentDoc>("payments");
   const { page, limit, skip } = pagination(req);
@@ -173,7 +210,7 @@ async function listPayments(filter: Record<string, unknown>, req: Parameters<typ
     payments.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
     payments.countDocuments(filter),
   ]);
-  return { data: rows.map(withId), total, page, totalPages: Math.max(1, Math.ceil(total / limit)) };
+  return { data: await enrichPayments(rows), total, page, totalPages: Math.max(1, Math.ceil(total / limit)) };
 }
 
 // GET /api/payments/mine — player
