@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="https://turfnest-server.vercel.app/turfnest-logo.webp" alt="TurfNest — Book. Play. Repeat." width="380" />
-</p>
+<h1 align="center">
+  <img src="https://turfnest-server.vercel.app/turfnest-logo.webp" alt="TurfNest — Book. Play. Repeat." width="280" align="middle" />
+  TurfNest
+</h1>
 
-# 🏟️ TurfNest Server
+## 🏟️ TurfNest Server
 
 > **Book. Play. Repeat.** — the API behind TurfNest, a turf booking platform for Bangladesh.
 > Players discover and book turfs, owners manage grounds and bookings, admins keep the marketplace clean.
