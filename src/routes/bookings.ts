@@ -192,6 +192,18 @@ router.get("/owner", verifyToken, verifyOwner, asyncHandler(async (req, res) => 
   res.json({ success: true, ...(await listBookings({ ownerId: req.user!.id }, req)) });
 }));
 
+// GET /api/bookings/:id — player (own), owner (own turf), or admin
+router.get("/:id", verifyToken, asyncHandler(async (req, res) => {
+  const bookings = await col<BookingDoc>("bookings");
+  const booking = await bookings.findOne({ _id: parseObjectId(req.params.id) });
+  if (!booking) throw new HttpError(404, "Booking not found");
+  const me = req.user!;
+  if (me.role !== "admin" && booking.playerId !== me.id && booking.ownerId !== me.id)
+    throw new HttpError(403, "You cannot view this booking");
+  const [enriched] = await enrich([booking]);
+  res.json({ success: true, data: enriched });
+}));
+
 // GET /api/bookings — admin, optional ?status=
 router.get("/", verifyToken, verifyAdmin, asyncHandler(async (req, res) => {
   const filter: Record<string, unknown> = {};
